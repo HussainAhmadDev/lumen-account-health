@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+
+coverage/
+playwright-report/
+test-results/
+
+*.db-wal
+*.db-shm
+npm-debug.log*
+node_modules/
+dist/
+server/data
