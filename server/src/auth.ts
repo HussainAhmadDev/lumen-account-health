@@ -1,23 +1,19 @@
 import type { FastifyRequest } from "fastify";
-import type { ManagerInfo } from "../../shared/src/types.ts";
 import { unauthorized } from "./errors.ts";
+import { findManagerByToken } from "./repositories/manager.repository.ts";
+import type { ManagerInfo } from "../../shared/src/types.ts";
 
-export type Manager = ManagerInfo;
-
-/**
- * Returns the manager who owns the `x-manager-token` header.
- * Throws 401 `{ "error": "unauthorized" }` when the token is missing or unknown.
- */
-export function requireManager(req: FastifyRequest): Manager {
-  const token = req.headers["x-manager-token"];
-  if (typeof token !== "string" || token === "") {
+/** Returns the manager identified by x-manager-token, or throws a 401 error. */
+export function requireManager(request: FastifyRequest): ManagerInfo {
+  const token = request.headers["x-manager-token"];
+  if (typeof token !== "string" || token.length === 0) {
     throw unauthorized();
   }
-  const row = req.server.db
-    .prepare("SELECT id, name, role FROM manager WHERE token = ?")
-    .get(token) as Manager | undefined;
-  if (!row) {
+
+  const manager = findManagerByToken(request.server.db, token);
+  if (!manager) {
     throw unauthorized();
   }
-  return { id: row.id, name: row.name, role: row.role };
+
+  return manager;
 }
