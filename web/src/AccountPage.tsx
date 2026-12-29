@@ -1,9 +1,10 @@
 import { useState } from "react";
-import type { MenuTreatment, Order, Product } from "../../shared/src/types.ts";
+import type { HealthView, MenuTreatment, Order, Product } from "../../shared/src/types.ts";
 import { api } from "./api.ts";
-import type { HealthView } from "./api.ts";
 import { formatPence, formatPlacedAt } from "./format.ts";
+import { ChainMembers } from "./ChainMembers.tsx";
 import { HealthPanel } from "./HealthPanel.tsx";
+import { HealthViewToolbar } from "./HealthViewToolbar.tsx";
 import { capitalise, Failed, Loading, Notice } from "./ui.tsx";
 import { useLoad } from "./useLoad.ts";
 
@@ -12,7 +13,9 @@ type Props = {
   accountId: number;
   asOf: string;
   view: HealthView;
+  onViewChange: (view: HealthView) => void;
   onBack: () => void;
+  onOpenAccount: (accountId: number) => void;
 };
 
 function orderTotal(order: Order): number {
@@ -24,10 +27,15 @@ const PAGE_SIZE = 10;
 const day = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
 const formatDay = (date: string) => day.format(new Date(`${date}T00:00:00Z`));
 
-export function AccountPage({ token, accountId, asOf, view, onBack }: Props) {
+export function AccountPage({ token, accountId, asOf, view, onViewChange, onBack, onOpenAccount }: Props) {
   // Each part loads and fails on its own, so one bad request never blanks the page.
   const account = useLoad(() => api.account(token, accountId, asOf), [token, accountId, asOf]);
   const health = useLoad(() => api.health(token, accountId, asOf, view), [token, accountId, asOf, view], 4 * 60 * 1000);
+  const chainId = health.state === "ready" ? health.data.chainId : null;
+  const chainMembers = useLoad(
+    () => chainId === null ? Promise.resolve([]) : api.chain(token, accountId, asOf),
+    [token, accountId, asOf, chainId],
+  );
   const orders = useLoad(() => api.orders(token, accountId, asOf), [token, accountId, asOf]);
   const menu = useLoad(() => api.menu(token, accountId, asOf), [token, accountId, asOf]);
   const products = useLoad(() => api.products(token), [token]);
@@ -84,14 +92,37 @@ export function AccountPage({ token, accountId, asOf, view, onBack }: Props) {
         {asOf && <p className="muted">Showing data as of {formatDay(asOf)}</p>}
       </div>
 
+      <HealthViewToolbar
+        view={view}
+        onChange={onViewChange}
+        updatedAt={health.state === "ready" ? health.updatedAt : undefined}
+        refreshing={health.state === "ready" && Boolean(health.refreshing)}
+        onRefresh={health.retry}
+      />
+
       {products.state === "error" && <Failed what="product names" message={products.message} retry={products.retry} />}
 
-      {view === "morning" && (
-        <p className="muted">Health uses orders placed by 06:00 in each chain member's local time.</p>
-      )}
       {health.state === "loading" && <Loading what="health" rows={4} />}
       {health.state === "error" && <Failed what="health" message={health.message} retry={health.retry} />}
-      {health.state === "ready" && <HealthPanel health={health.data} isBranch={isBranch} productName={productName} />}
+      {health.state === "ready" && (
+        <>
+          <HealthPanel health={health.data} isBranch={isBranch} productName={productName} />
+          {health.data.chainId !== null && chainMembers.state === "loading" && (
+            <Loading what="chain locations" rows={2} />
+          )}
+          {health.data.chainId !== null && chainMembers.state === "ready" && (
+            <ChainMembers
+              accounts={chainMembers.data}
+              currentAccountId={accountId}
+              headOfficeId={health.data.chainId}
+              onOpen={onOpenAccount}
+            />
+          )}
+          {chainMembers.state === "error" && (
+            <Failed what="chain locations" message={chainMembers.message} retry={chainMembers.retry} />
+          )}
+        </>
+      )}
 
       <h2>{scoped("order history")}</h2>
       {orders.state === "error" ? (

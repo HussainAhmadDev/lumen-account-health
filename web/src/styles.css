@@ -41,8 +41,6 @@ button.link { min-height: 44px; min-width: 44px; padding: 0; border: 0; backgrou
 .tabs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .tabs button { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 44px; padding: 6px 10px; text-align: left; border: 1px solid transparent; border-radius: 8px; background: none; }
 .tabs button:hover { background: var(--wash); }
-.view-switch { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.view-switch button { justify-content: center; }
 .tabs b { font-size: 17px; }
 .tabs .at_risk .mark { color: var(--risk); }
 .tabs .watch .mark { color: var(--watch); }
@@ -154,7 +152,33 @@ th { font-size: 13px; font-weight: 500; color: var(--soft); background: var(--bg
 @media (min-width: 600px) and (max-width: 859px) {
   .toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
   .toolbar .tabs { grid-column: 1 / -1; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .toolbar .view-switch { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .toolbar .hint { grid-column: 1 / -1; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+.health-view-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin: 12px 0 16px; padding: 12px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+.health-view-switch { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; background: var(--wash); border-radius: 10px; }
+.health-view-switch button { min-height: 40px; padding: 7px 13px; border: 1px solid transparent; border-radius: 7px; background: transparent; font-weight: 600; }
+.health-view-switch button:hover { background: var(--card); }
+.health-view-switch button.selected { color: #fff; background: var(--ink); }
+.health-view-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; color: var(--soft); font-size: 12px; }
+.refresh-button { min-height: 38px; padding: 5px 10px; font-size: 13px; }
+.health-view-toolbar > .hint { flex-basis: 100%; }
+.chain-section { margin-top: 28px; }
+.chain-section-heading { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px; }
+.chain-section-heading h2 { margin: 0 0 4px; }
+.chain-members { display: grid; gap: 8px; margin-top: 12px; }
+.chain-member { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.chain-member.current { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.chain-member-main { display: grid; gap: 2px; min-width: 0; }
+.chain-member-main strong { font-size: 15px; }
+.chain-member-role, .current-location { color: var(--soft); font-size: 12px; font-weight: 600; }
+.current-location { padding: 5px 9px; background: var(--wash); border-radius: 99px; }
+.chain-member .muted { font-size: 13px; }
+@media (max-width: 520px) {
+  .health-view-toolbar { align-items: stretch; }
+  .health-view-switch { display: grid; grid-template-columns: 1fr 1fr; }
+  .health-view-switch button { padding-inline: 8px; font-size: 13px; }
+  .health-view-meta { align-items: flex-start; }
+  .chain-member { align-items: flex-start; }
+}

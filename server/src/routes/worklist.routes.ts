@@ -19,10 +19,10 @@ export async function registerWorklistRoutes(app: FastifyInstance): Promise<void
     async (request, reply) => {
       const manager = requireManager(request);
       const asOf = parseAsOf(request.query.asOf);
-      const view = parseHealthView(request.query.view);
       const page = parsePositiveInteger(request.query.page, 1, Number.MAX_SAFE_INTEGER);
       const pageSize = parsePositiveInteger(request.query.pageSize, 20, 100);
       const { status, q = "" } = request.query;
+      const view = parseHealthView(request.query.view);
 
       if (
         status !== undefined &&
@@ -39,7 +39,8 @@ export async function registerWorklistRoutes(app: FastifyInstance): Promise<void
         search: q.trim().toLowerCase(),
         page,
         pageSize,
-      }, view);
+        view,
+      });
 
       reply.header("x-status-counts", JSON.stringify(result.statusCounts));
       return result.worklist;

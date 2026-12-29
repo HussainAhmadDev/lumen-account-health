@@ -11,7 +11,11 @@ export function HealthPanel({ health, isBranch, productName }: Props) {
   const chain = chainId !== null;
   const needed = coverage.covered.length + coverage.missing.length;
   const most = Math.max(revenue.currentPence, revenue.previousPence, 1);
-  const change = revenue.change === null ? null : Math.round(revenue.change * 100);
+  const change = revenue.change === null ? null : Math.abs(revenue.change * 100).toFixed(1);
+  const cadenceRatio = cadence.daysSinceLastOrder !== null && cadence.usualGapDays !== null
+    ? cadence.daysSinceLastOrder / cadence.usualGapDays
+    : null;
+  const percent = (value: number) => `${(value * 100).toFixed(1).replace(/\.0$/, "")}%`;
 
   const card = (name: string, level: Level | null, detail: string, extra?: React.ReactNode) => (
     <li className={level ?? "none"}>
@@ -65,25 +69,31 @@ export function HealthPanel({ health, isBranch, productName }: Props) {
           coverage.level,
           coverage.ratio === null
             ? "The menu needs no products we sell"
-            : `${coverage.covered.length} of ${needed} menu products bought from us (${Math.round(coverage.ratio * 100)}%)`,
-          coverage.ratio !== null && bar(coverage.ratio),
+            : `${coverage.covered.length} of ${needed} menu products bought from us (${percent(coverage.ratio)})`,
+          <>
+            {coverage.ratio !== null && bar(coverage.ratio)}
+            <small>OK ≥80% · Watch ≥60% · Risk below 60%</small>
+            <small>One net purchased unit counts as covered.</small>
+          </>,
         )}
         {card(
           "Order timing",
           cadence.level,
           cadence.daysSinceLastOrder === null
             ? "No orders yet"
-            : `${cadence.daysSinceLastOrder} days since last order${cadence.usualGapDays === null ? "" : `, usually every ${cadence.usualGapDays}`}`,
+            : `${cadence.daysSinceLastOrder} days since last order${cadence.usualGapDays === null ? "" : `, usual gap ${cadence.usualGapDays} days${cadenceRatio === null ? "" : ` · ${cadenceRatio.toFixed(2)}× usual gap`}`}`,
+          <small>OK ≤1.5× · Watch above 1.5× through 2.5× · Risk above 2.5×</small>,
         )}
         {card(
           "Dropped products",
           dropped.level,
           `${dropped.products.length} no longer bought`,
+          <small>OK: 0 · Watch: 1-2 · Risk: 3 or more</small>,
         )}
         {card(
           "Spend, last 90 days",
           revenue.level,
-          change === null ? "No earlier spend to compare" : change === 0 ? "Unchanged" : `${change < 0 ? "Down" : "Up"} ${Math.abs(change)}%`,
+          change === null ? "No earlier spend to compare" : revenue.change === 0 ? "Unchanged" : `${revenue.change! < 0 ? "Down" : "Up"} ${change}%`,
           <>
             {(
               [
@@ -97,13 +107,15 @@ export function HealthPanel({ health, isBranch, productName }: Props) {
                 {bar(pence / most)}
               </span>
             ))}
-            <small>Spend is net of returns. Closures are not adjusted.</small>
+            <small>Spend is net of returns in the period when the return happens. Closures are not adjusted.</small>
+            <small>OK: decline up to 10% · Watch: above 10% through 30% · Risk: above 30%</small>
           </>,
         )}
         {card(
           "Tier (calendar quarter)",
           signals.tier.level,
           `${capitalise(signals.tier.current)} in the last complete quarter, ${capitalise(signals.tier.previous)} in the quarter before`,
+          <small>Gold: £12,000+ · Silver: £6,000+ · Bronze: below £6,000</small>,
         )}
       </ul>
       <div className="opportunities">

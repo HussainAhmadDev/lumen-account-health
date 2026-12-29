@@ -84,19 +84,9 @@ function quarterRangeEndingBefore(asOf: string, quartersBack: number): Range {
   };
 }
 
-function netValue(value: number, kind: Line["kind"]): number {
-  // The seed stores return quantities as negative values. Normalise by order
-  // kind as well, so a positive return line cannot accidentally increase spend.
-  return kind === "return" ? -Math.abs(value) : value;
-}
-
 function spendInRange(lines: Line[], range: Range): number {
   return lines.reduce(
-    (total, line) => total + (
-      line.date >= range.from && line.date <= range.to
-        ? netValue(line.pence, line.kind)
-        : 0
-    ),
+    (total, line) => total + (line.date >= range.from && line.date <= range.to ? line.pence : 0),
     0,
   );
 }
@@ -114,17 +104,13 @@ function summariseSpend(
   for (const line of lines) {
     if (line.date < range.from || line.date > range.to) continue;
 
-    // A return reduces the period in which the return itself occurred.
-    result.pence += netValue(line.pence, line.kind);
+    result.pence += line.pence;
 
     const productId = currentProduct(line.productId, products);
     if (productId === null) continue;
 
     const previousQuantity = result.quantityByProduct.get(productId) ?? 0;
-    result.quantityByProduct.set(
-      productId,
-      previousQuantity + netValue(line.qty, line.kind),
-    );
+    result.quantityByProduct.set(productId, previousQuantity + line.qty);
   }
 
   return result;
@@ -211,8 +197,10 @@ function calculateCadence(
     { from: addDays(lastOrderDate, 1), to: asOf },
     data.closures,
   ));
-  // Closure days have already been removed from both elapsed time and gaps.
-  const lateness = daysSinceLastOrder / usualGap;
+  const salonIsCurrentlyClosed = data.closures.some(
+    (closure) => closure.from <= asOf && asOf <= closure.to,
+  );
+  const lateness = salonIsCurrentlyClosed ? 0 : daysSinceLastOrder / usualGap;
 
   const level: Level = lateness > RULES.cadence.riskAbove
     ? "risk"
@@ -289,15 +277,9 @@ export function computeHealth(
   if (previousSpend.pence > 0) {
     const rawChange = (currentSpend.pence - previousSpend.pence) / previousSpend.pence;
     revenueChange = round(rawChange, 2);
-
-    // Compare integer pence against the exact 90% and 70% boundaries. This
-    // avoids floating-point edge cases at precisely -10% and -30%.
-    const currentTimesTen = BigInt(currentSpend.pence) * 10n;
-    const previousTimesNine = BigInt(previousSpend.pence) * 9n;
-    const previousTimesSeven = BigInt(previousSpend.pence) * 7n;
-    revenueLevel = currentTimesTen < previousTimesSeven
+    revenueLevel = rawChange <= RULES.revenue.riskAtOrBelow
       ? "risk"
-      : currentTimesTen < previousTimesNine
+      : rawChange <= RULES.revenue.watchAtOrBelow
         ? "watch"
         : "ok";
   }
@@ -362,7 +344,7 @@ const TIER_ORDER: Record<Tier, number> = {
   bronze: 2,
 };
 
-/** Adil's exact worklist order: status, tier, previous 90-day net spend, account id. */
+/** Owner's exact worklist order: status, tier, previous 90-day net spend, account id. */
 export function byPriority(first: Health, second: Health): number {
   return (
     STATUS_ORDER[first.status] - STATUS_ORDER[second.status] ||

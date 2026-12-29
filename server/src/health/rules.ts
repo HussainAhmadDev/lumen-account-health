@@ -1,33 +1,35 @@
-/** Business thresholds confirmed by the product owner. */
+/** Business thresholds confirmed by the product owner or still awaiting confirmation. */
 export const RULES = {
   // Coverage, dropped products and revenue use consecutive 90-day windows.
   windowDays: 90,
 
   coverage: {
+    // The brief does not specify these coverage percentages.
     okFrom: 0.8,
-    watchFrom: 0.6,
+    watchFrom: 0.5,
   },
 
   cadence: {
-    // Median of the last six gaps between distinct order days.
+    // Confirmed by the owner.
     gapCount: 6,
     minOrderDays: 3,
+    // The brief and the owner's reply do not define these severity multipliers.
     watchAbove: 1.5,
-    riskAbove: 2.5,
+    riskAbove: 2,
   },
 
   dropped: {
-    // 1-2 dropped products are Watch; 3+ are Risk.
+    // The brief and the owner's reply do not define the risk count threshold.
     riskFrom: 3,
   },
 
   revenue: {
-    // Compare the unrounded change; exactly -10% is OK and exactly -30% is Watch.
-    watchBelow: -0.1,
-    riskBelow: -0.3,
+    // The brief and the owner's reply do not define the percentage thresholds.
+    watchAtOrBelow: -0.1,
+    riskAtOrBelow: -0.25,
   },
 
-  // Calendar-quarter net-spend thresholds, stored in pence.
+  // The owner confirmed calendar-quarter net-spend thresholds, stored in pence.
   tierPence: {
     gold: 1_200_000,
     silver: 600_000,

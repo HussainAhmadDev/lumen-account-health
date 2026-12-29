@@ -1,7 +1,7 @@
+import type { HealthView } from "../../../shared/src/types.ts";
 import { today } from "../dates.ts";
 import { HttpError } from "../errors.ts";
 import { isCalendarDate } from "../health/calc.ts";
-import type { HealthView } from "../health/calc.ts";
 
 export function parseAsOf(value: unknown): string {
   if (value === undefined) return today();
@@ -27,9 +27,9 @@ export function parsePositiveInteger(
   return parsed;
 }
 
-/** The morning view applies the inclusive 06:00 local-time cutoff; live is uncut. */
+/** Defaults existing callers to the morning snapshot for backwards compatibility. */
 export function parseHealthView(value: unknown): HealthView {
-  if (value === undefined || value === "live") return "live";
-  if (value === "morning") return "morning";
+  if (value === undefined || value === "morning") return "morning";
+  if (value === "live") return "live";
   throw new HttpError(400, "bad_view");
 }

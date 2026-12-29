@@ -1,4 +1,4 @@
-import type { Account, ManagerInfo, Health, MenuTreatment, Order, Product, Status, Worklist } from "../../shared/src/types.ts";
+import type { Account, HealthView, ManagerInfo, Health, MenuTreatment, Order, Product, Status, Worklist } from "../../shared/src/types.ts";
 
 /** An API call that did not return 2xx. `code` is the `error` field of the response. */
 export class ApiFailure extends Error {
@@ -13,8 +13,7 @@ export class ApiFailure extends Error {
 }
 
 export type StatusCounts = Record<Status | "all", number>;
-export type HealthView = "live" | "morning";
-export type WorklistQuery = { asOf: string; page: number; status: Status | "all"; q: string; view?: HealthView };
+export type WorklistQuery = { asOf: string; page: number; status: Status | "all"; q: string; view: HealthView };
 
 async function request(path: string, token: string): Promise<Response> {
   const response = await fetch(path, { headers: { "x-manager-token": token } });
@@ -42,14 +41,15 @@ export const api = {
   accounts: (token: string, asOf: string, ids: number[]) =>
     get<Account[]>(`/api/accounts?${new URLSearchParams({ ids: ids.join(","), ...(asOf && { asOf }) })}`, token),
   account: (token: string, id: number, asOf = "") => get<Account>(`/api/accounts/${id}${q(asOf)}`, token),
+  chain: (token: string, id: number, asOf = "") => get<Account[]>(`/api/accounts/${id}/chain${q(asOf)}`, token),
   orders: (token: string, id: number, asOf = "") => get<Order[]>(`/api/accounts/${id}/orders${q(asOf)}`, token),
   menu: (token: string, id: number, asOf = "") => get<MenuTreatment[]>(`/api/accounts/${id}/menu${q(asOf)}`, token),
-  health: (token: string, id: number, asOf: string, view: HealthView = "live") => {
+  health: (token: string, id: number, asOf: string, view: HealthView) => {
     const params = new URLSearchParams({ ...(asOf && { asOf }), view });
     return get<Health>(`/api/accounts/${id}/health?${params}`, token);
   },
   /** One page. Search and status are applied by the server to the whole book. */
-  worklist: async (token: string, { asOf, page, status, q, view = "live" }: WorklistQuery) => {
+  worklist: async (token: string, { asOf, page, status, q, view }: WorklistQuery) => {
     const params = new URLSearchParams({ page: String(page), view, ...(asOf && { asOf }), ...(q && { q }) });
     if (status !== "all") params.set("status", status);
     const response = await request(`/api/managers/me/worklist?${params}`, token);

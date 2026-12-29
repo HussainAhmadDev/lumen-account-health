@@ -8,6 +8,7 @@ import {
   getAccountOrders,
   getManagerAccount,
   getManagerAccounts,
+  getManagerChainMembers,
   getProducts,
 } from "../services/account.service.ts";
 import { getAccountHealth } from "../services/health.service.ts";
@@ -17,7 +18,7 @@ type AccountParams = {
 };
 
 type AccountQuery = AccountParams & {
-  Querystring: { asOf?: unknown; view?: unknown };
+  Querystring: { asOf?: unknown };
 };
 
 function parseAccountId(value: string): number {
@@ -66,6 +67,12 @@ export async function registerAccountRoutes(app: FastifyInstance): Promise<void>
     getAccountContext(app, request).account,
   );
 
+  app.get<AccountQuery>("/api/accounts/:id/chain", async (request) => {
+    const manager = requireManager(request);
+    const { account, asOf } = getAccountContext(app, request);
+    return getManagerChainMembers(app.db, manager, account, asOf ?? today());
+  });
+
   app.get<AccountQuery>("/api/accounts/:id/orders", async (request) => {
     const { account, asOf } = getAccountContext(app, request);
     return getAccountOrders(app.db, account, asOf);
@@ -81,7 +88,7 @@ export async function registerAccountRoutes(app: FastifyInstance): Promise<void>
     return getProducts(app.db);
   });
 
-  app.get<AccountQuery>("/api/accounts/:id/health", async (request) => {
+  app.get<{ Params: { id: string }; Querystring: { asOf?: unknown; view?: unknown } }>("/api/accounts/:id/health", async (request) => {
     const manager = requireManager(request);
     const asOf = parseAsOf(request.query.asOf);
     const view = parseHealthView(request.query.view);

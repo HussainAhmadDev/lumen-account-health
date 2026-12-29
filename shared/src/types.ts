@@ -6,6 +6,9 @@
 
 export type Role = "manager" | "lead";
 
+/** Selects the morning snapshot cutoff or full live-day health calculation. */
+export type HealthView = "morning" | "live";
+
 /** GET /api/managers/me */
 export type ManagerInfo = {
   id: number;

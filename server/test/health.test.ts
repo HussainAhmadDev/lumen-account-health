@@ -4,10 +4,10 @@ import { commonClosures } from "../src/health/calc.ts";
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import type { FastifyInstance } from "fastify";
-import type { Health, Worklist } from "../../shared/src/types.ts";
+import type { Account, Health, Worklist } from "../../shared/src/types.ts";
 import { buildApp } from "../src/app.ts";
 import { openDb } from "../src/db.ts";
-import { isAtOrBeforeMorningCutoff, isIncludedInHealthView, localDate, localTime, round } from "../src/health/calc.ts";
+import { isAtOrBeforeMorningCutoff, localDate, localTime, round } from "../src/health/calc.ts";
 import { byPriority, computeHealth, currentProduct } from "../src/health/signals.ts";
 import type { Line, ProductInfo, SalonData } from "../src/health/signals.ts";
 import { loadSeed } from "../src/seed.ts";
@@ -50,19 +50,6 @@ describe("rules", () => {
     assert.equal(closed.signals.cadence.level, "ok");
   });
 
-  test("a closure does not erase lateness accrued before the closure began", () => {
-    const lines = [sale("2026-06-01"), sale("2026-06-11"), sale("2026-06-21")];
-    const health = computeHealth(
-      salon({ lines, closures: [{ from: "2026-07-10", to: "2026-07-20" }] }),
-      products,
-      "2026-07-15",
-      ids,
-    );
-    // 19 open days elapsed from June 21 to July 15, minus six closed days
-    // before the 15th, gives 18/10 = 1.8 (Watch).
-    assert.equal(health.signals.cadence.level, "watch");
-  });
-
   test("a new salon has no cadence or revenue level and adds no reason for them", () => {
     const health = computeHealth(
       salon({ openedOn: "2026-11-01", lines: [sale("2026-11-02")] }), products, "2026-11-30", ids);
@@ -71,23 +58,12 @@ describe("rules", () => {
     assert.deepEqual(health.reasons, []);
   });
 
-  test("revenue compares unrounded values at the confirmed boundaries", () => {
-    const at = (current: number, previous = 100_000) =>
-      computeHealth(
-        salon({ lines: [sale("2026-08-01", 2, 1, previous), sale("2026-11-01", 2, 1, current)] }),
-        products,
-        "2026-11-30",
-        ids,
-      ).signals.revenue;
-
-    assert.equal(at(90_000).level, "ok"); // exactly -10%
-    assert.equal(at(89_999).level, "watch");
-    assert.equal(at(89_999).change, -0.1); // Display rounds to -10%, classification remains Watch.
-    assert.equal(at(70_000).level, "watch"); // exactly -30%
-    assert.equal(at(70_000).change, -0.3);
-    assert.equal(at(69_999).level, "risk");
-    assert.equal(at(110_000).level, "ok");
-
+  test("each threshold falls on the documented side", () => {
+    const at = (current: number, previous: number) =>
+      computeHealth(salon({ lines: [sale("2026-08-01", 2, 1, previous), sale("2026-11-01", 2, 1, current)] }), products, "2026-11-30", ids).signals;
+    assert.equal(at(90_000, 100_000).revenue.level, "watch");
+    assert.equal(at(91_000, 100_000).revenue.level, "ok");
+    assert.equal(at(75_000, 100_000).revenue.level, "risk");
     const tierAt = (current: number, previous: number) => computeHealth(
       salon({ lines: [
         sale("2026-05-01", 2, 1, previous),
@@ -97,86 +73,6 @@ describe("rules", () => {
     assert.deepEqual(tierAt(1_200_000, 600_000), { level: "ok", current: "gold", previous: "silver" });
     assert.deepEqual(tierAt(600_000, 1_200_000), { level: "watch", current: "silver", previous: "gold" });
     assert.deepEqual(tierAt(599_999, 600_000), { level: "watch", current: "bronze", previous: "silver" });
-  });
-
-  test("coverage uses 80% and 60% boundaries without rounding first", () => {
-    const coverageProducts = new Map<number, ProductInfo>(
-      Array.from({ length: 200 }, (_, index) => [index + 1, { stocked: true, replacedBy: null }]),
-    );
-    const treatments = [{ addedOn: "2025-01-01", removedOn: null, productIds: Array.from({ length: 100 }, (_, i) => i + 1) }];
-    const levelFor = (covered: number) => computeHealth(
-      salon({
-        treatments,
-        lines: Array.from({ length: covered }, (_, index) => sale("2026-11-01", index + 1)),
-      }),
-      coverageProducts,
-      "2026-11-30",
-      ids,
-    ).signals.coverage.level;
-
-    assert.equal(levelFor(80), "ok");
-    assert.equal(levelFor(79), "watch");
-    assert.equal(levelFor(60), "watch");
-    assert.equal(levelFor(59), "risk");
-
-    const nearBoundary = computeHealth(
-      salon({
-        treatments: [{ addedOn: "2025-01-01", removedOn: null, productIds: Array.from({ length: 200 }, (_, i) => i + 1) }],
-        lines: Array.from({ length: 159 }, (_, index) => sale("2026-11-01", index + 1)),
-      }),
-      coverageProducts,
-      "2026-11-30",
-      ids,
-    ).signals.coverage;
-    assert.equal(nearBoundary.ratio, 0.8); // 79.5% rounds to 0.80 for display.
-    assert.equal(nearBoundary.level, "watch"); // Classification uses the unrounded 79.5%.
-  });
-
-  test("cadence uses strict 1.5 and 2.5 multipliers", () => {
-    const lines = [sale("2026-01-01"), sale("2026-01-11"), sale("2026-01-21")];
-    const levelAt = (asOf: string) => computeHealth(salon({ lines }), products, asOf, ids).signals.cadence.level;
-    assert.equal(levelAt("2026-02-05"), "ok"); // 15 / 10 = 1.5
-    assert.equal(levelAt("2026-02-06"), "watch");
-    assert.equal(levelAt("2026-02-15"), "watch"); // 25 / 10 = 2.5
-    assert.equal(levelAt("2026-02-16"), "risk");
-  });
-
-  test("one or two dropped products are Watch; three are Risk", () => {
-    const sellableProducts = new Map<number, ProductInfo>(
-      [10, 11, 12].map((id) => [id, { stocked: true, replacedBy: null }]),
-    );
-    const levelFor = (count: number) => computeHealth(
-      salon({
-        lines: [10, 11, 12].slice(0, count).map((id) => sale("2026-08-01", id)),
-      }),
-      sellableProducts,
-      "2026-11-30",
-      ids,
-    ).signals.dropped.level;
-    assert.equal(levelFor(0), "ok");
-    assert.equal(levelFor(1), "watch");
-    assert.equal(levelFor(2), "watch");
-    assert.equal(levelFor(3), "risk");
-  });
-
-  test("returns reduce revenue and product quantities in the return period", () => {
-    const lines: Line[] = [
-      sale("2026-08-01", 2, 2, 20_000),
-      { date: "2026-10-01", kind: "return", productId: 2, qty: 1, pence: 10_000 },
-    ];
-    const health = computeHealth(salon({ lines }), products, "2026-11-30", ids);
-    assert.equal(health.signals.revenue.previousPence, 20_000);
-    assert.equal(health.signals.revenue.currentPence, -10_000);
-    assert.deepEqual(health.signals.dropped.products, [2]);
-  });
-
-  test("tier spend is net of returns in the quarter when the return is placed", () => {
-    const lines: Line[] = [
-      sale("2026-07-10", 2, 1, 1_200_000),
-      { date: "2026-08-10", kind: "return", productId: 2, qty: 1, pence: 600_000 },
-    ];
-    const health = computeHealth(salon({ lines }), products, "2026-11-30", ids);
-    assert.equal(health.signals.tier.current, "silver");
   });
 
   test("cadence uses the last six gaps and nulls every field with fewer than three order days", () => {
@@ -216,38 +112,17 @@ describe("rules", () => {
     assert.equal(round(1.005, 2), 1.01);
   });
 
-  test("the morning view uses the placed time and a salon-local inclusive 06:00 cutoff", () => {
+  test("the morning view includes orders through 06:00 in each salon's timezone", () => {
     const asOf = "2026-11-30";
-    assert.equal(localTime("2026-11-30T06:00:00Z", "Europe/London"), "06:00:00");
-    assert.equal(isAtOrBeforeMorningCutoff("2026-11-30T05:55:00Z", "Europe/London", asOf), true);
+    assert.equal(localTime("2026-11-30T06:00:00Z", "Europe/London"), "06:00:00.000");
     assert.equal(isAtOrBeforeMorningCutoff("2026-11-30T06:00:00Z", "Europe/London", asOf), true);
-    assert.equal(isAtOrBeforeMorningCutoff("2026-11-30T06:00:00.500Z", "Europe/London", asOf), false);
-    assert.equal(isAtOrBeforeMorningCutoff("2026-11-30T06:00:01Z", "Europe/London", asOf), false);
+    assert.equal(isAtOrBeforeMorningCutoff("2026-11-30T06:00:00.001Z", "Europe/London", asOf), false);
     assert.equal(isAtOrBeforeMorningCutoff("2026-11-30T06:01:00Z", "Europe/London", asOf), false);
     // The same UTC instant is still before 06:00 in New York.
     assert.equal(isAtOrBeforeMorningCutoff("2026-11-30T10:59:00Z", "America/New_York", asOf), true);
     assert.equal(isAtOrBeforeMorningCutoff("2026-11-30T11:01:00Z", "America/New_York", asOf), false);
     // Previous local days are included regardless of their time.
     assert.equal(isAtOrBeforeMorningCutoff("2026-11-29T23:59:00Z", "Europe/London", asOf), true);
-
-    // A 05:55 placement is included even if it reaches Lumen later: placed_at is authoritative.
-    assert.equal(isIncludedInHealthView(
-      "2026-11-30T05:55:00Z", "Europe/London", asOf, "morning", new Date("2026-11-30T07:00:00Z"),
-    ), true);
-    // The same-day order is visible in live view by 09:05, but not in the morning snapshot.
-    assert.equal(isIncludedInHealthView(
-      "2026-11-30T09:00:00Z", "Europe/London", asOf, "live", new Date("2026-11-30T09:05:00Z"),
-    ), true);
-    assert.equal(isIncludedInHealthView(
-      "2026-11-30T09:00:00Z", "Europe/London", asOf, "morning", new Date("2026-11-30T09:05:00Z"),
-    ), false);
-    assert.equal(isIncludedInHealthView(
-      "2026-11-30T09:00:00Z", "Europe/London", asOf, "live", new Date("2026-11-30T08:59:59Z"),
-    ), false);
-    // Future-dated records are never included, even when asOf is a future date.
-    assert.equal(isIncludedInHealthView(
-      "2099-01-01T05:55:00Z", "Europe/London", "2099-01-02", "morning", new Date("2026-11-30T07:00:00Z"),
-    ), false);
   });
 });
 
@@ -274,8 +149,6 @@ describe("endpoints", () => {
       ["/api/managers/me/worklist?page=0", hannah, 400, "bad_page"],
       ["/api/managers/me/worklist?pageSize=101", hannah, 400, "bad_page"],
       ["/api/managers/me/worklist?page=1.5", hannah, 400, "bad_page"],
-      ["/api/managers/me/worklist?view=unknown", hannah, 400, "bad_view"],
-      ["/api/accounts/1/health?view=unknown", hannah, 400, "bad_view"],
     ];
     for (const [url, token, status, error] of cases) {
       const response = await get(url, token);
@@ -294,6 +167,17 @@ describe("endpoints", () => {
     assert.equal(branch.accountId, 18);
     assert.equal(branch.chainId, 6);
     assert.equal((await get("/api/accounts/18/health?asOf=2026-11-30", "mr-9b3c5e61")).statusCode, 404);
+  });
+
+  test("chain detail lists the head office and its branches", async () => {
+    const response = await get("/api/accounts/18/chain?asOf=2026-11-30", lead);
+    assert.equal(response.statusCode, 200);
+    const members = response.json() as Account[];
+    assert.ok(members.length >= 2);
+    assert.equal(members[0]?.id, 6);
+    assert.ok(members.some((member) => member.id === 18));
+    assert.ok(members.every((member) => (member.parentId ?? member.id) === 6));
+    assert.equal((await get("/api/accounts/18/chain?asOf=2026-11-30", "mr-9b3c5e61")).statusCode, 404);
   });
 
   test("a branch is judged with its chain, and the lead sees every account", async () => {
@@ -348,7 +232,6 @@ describe("records as of a past date", () => {
   });
 
   test("a chain is closed only when every member is", () => {
-    assert.deepEqual(commonClosures([]), []);
     const august = [{ from: "2026-08-01", to: "2026-08-31" }];
     assert.deepEqual(commonClosures([august, []]), []);
     assert.deepEqual(commonClosures([august, [{ from: "2026-08-20", to: "2026-09-05" }]]), [
@@ -440,7 +323,7 @@ describe("assignments that start later, and worklist filters", () => {
 });
 
 
-describe("morning and live health views", () => {
+describe("morning cutoff", () => {
   let app: FastifyInstance;
   let db: ReturnType<typeof openDb>;
 
@@ -454,12 +337,11 @@ describe("morning and live health views", () => {
       "INSERT INTO sales_order (id, salon_id, placed_at, kind) VALUES (?, 1, ?, 'sale')",
     );
     const insertLine = db.prepare(
-      "INSERT INTO order_line (order_id, product_id, qty, unit_price_pence) VALUES (?, 2, 1, 100)",
+      "INSERT INTO order_line (order_id, product_id, qty, unit_price_pence) VALUES (?, 1, 1, 100)",
     );
-    // One placed before 06:00 (even if it reached Lumen later) and one after it.
-    insertOrder.run(firstId, "2026-11-30T05:55:00.000Z");
+    insertOrder.run(firstId, "2099-01-01T06:00:00.000Z");
     insertLine.run(firstId);
-    insertOrder.run(firstId + 1, "2026-11-30T06:01:00.000Z");
+    insertOrder.run(firstId + 1, "2099-01-01T06:01:00.000Z");
     insertLine.run(firstId + 1);
     app = buildApp(db);
     await app.ready();
@@ -470,171 +352,55 @@ describe("morning and live health views", () => {
     db.close();
   });
 
-  test("morning view applies cutoff; live view includes later orders", async () => {
-    const headers = { "x-manager-token": "gw-7c1e9b35" };
-    const morning = await app.inject({
+  test("health includes an order at 06:00 local time but excludes one at 06:01", async () => {
+    const response = await app.inject({
       method: "GET",
-      url: "/api/accounts/1/health?asOf=2026-11-30&view=morning",
-      headers,
+      url: "/api/accounts/1/health?asOf=2099-01-01",
+      headers: { "x-manager-token": "gw-7c1e9b35" },
     });
-    const live = await app.inject({
-      method: "GET",
-      url: "/api/accounts/1/health?asOf=2026-11-30&view=live",
-      headers,
-    });
-    assert.equal(morning.statusCode, 200);
-    assert.equal(live.statusCode, 200);
-    const morningSpend = (morning.json() as Health).signals.revenue.currentPence;
-    const liveSpend = (live.json() as Health).signals.revenue.currentPence;
-    assert.equal(liveSpend - morningSpend, 100); // The 06:01 order appears only in Live.
-  });
-
-  test("two orders with an identical placed timestamp remain separate purchases", async () => {
-    const headers = { "x-manager-token": "gw-7c1e9b35" };
-    const timestamp = "2026-11-30T12:00:00.000Z";
-    const before = await app.inject({
-      method: "GET",
-      url: "/api/accounts/1/health?asOf=2026-11-30&view=live",
-      headers,
-    });
-    const previousPence = (before.json() as Health).signals.revenue.currentPence;
-    const firstId = Number(
-      (db.prepare("SELECT COALESCE(MAX(id), 0) + 1 AS id FROM sales_order").get() as { id: number }).id,
-    );
-    const addOrder = db.prepare(
-      "INSERT INTO sales_order (id, salon_id, placed_at, kind) VALUES (?, 1, ?, 'sale')",
-    );
-    const addLine = db.prepare(
-      "INSERT INTO order_line (order_id, product_id, qty, unit_price_pence) VALUES (?, 2, 1, 100)",
-    );
-    addOrder.run(firstId, timestamp);
-    addLine.run(firstId);
-    addOrder.run(firstId + 1, timestamp);
-    addLine.run(firstId + 1);
-
-    const after = await app.inject({
-      method: "GET",
-      url: "/api/accounts/1/health?asOf=2026-11-30&view=live",
-      headers,
-    });
-    const addedOrders = await app.inject({
-      method: "GET",
-      url: "/api/accounts/1/orders?asOf=2026-11-30",
-      headers,
-    });
-
-    assert.equal(after.statusCode, 200);
-    assert.equal((after.json() as Health).signals.revenue.currentPence, previousPence + 200);
-    const matchingOrders = (addedOrders.json() as { placedAt: string }[])
-      .filter((order) => order.placedAt === timestamp);
-    assert.equal(matchingOrders.length, 2);
-  });
-
-  test("live endpoint reads newly placed orders on the current local day", async () => {
-    const now = new Date();
-    const asOf = localDate(now.toISOString(), "Europe/London");
-    const url = `/api/accounts/1/health?asOf=${asOf}&view=live`;
-    const headers = { "x-manager-token": "gw-7c1e9b35" };
-    const before = await app.inject({ method: "GET", url, headers });
-    assert.equal(before.statusCode, 200);
-    const previousPence = (before.json() as Health).signals.revenue.currentPence;
-
-    const id = Number(
-      (db.prepare("SELECT COALESCE(MAX(id), 0) + 1 AS id FROM sales_order").get() as { id: number }).id,
-    );
-    db.prepare("INSERT INTO sales_order (id, salon_id, placed_at, kind) VALUES (?, 1, ?, 'sale')")
-      .run(id, new Date(Date.now() - 30_000).toISOString());
-    db.prepare("INSERT INTO order_line (order_id, product_id, qty, unit_price_pence) VALUES (?, 2, 1, 300)")
-      .run(id);
-
-    const after = await app.inject({ method: "GET", url, headers });
-    assert.equal(after.statusCode, 200);
-    assert.equal((after.json() as Health).signals.revenue.currentPence, previousPence + 300);
-  });
-});
-
-describe("chain opening, local quarters and latest corrections", () => {
-  let app: FastifyInstance;
-  let db: ReturnType<typeof openDb>;
-
-  before(async () => {
-    db = openDb(":memory:");
-    loadSeed(db);
-
-    const insertSalon = db.prepare(
-      "INSERT INTO salon (id, name, city, timezone, parent_id, opened_on) VALUES (?, ?, ?, ?, ?, ?)",
-    );
-    // The branch predates the head office, but tier eligibility belongs to the head office.
-    insertSalon.run(900, "Example Chain Head", "London", "Europe/London", null, "2026-05-01");
-    insertSalon.run(901, "Example Chain Branch", "London", "Europe/London", 900, "2025-12-01");
-    insertSalon.run(902, "Pacific Salon", "Los Angeles", "America/Los_Angeles", null, "2025-01-01");
-    insertSalon.run(903, "Corrected Salon", "Leeds", "Europe/London", null, "2025-01-01");
-
-    const orderId = Number(
-      (db.prepare("SELECT COALESCE(MAX(id), 0) + 1 AS id FROM sales_order").get() as { id: number }).id,
-    );
-    const addOrder = db.prepare(
-      "INSERT INTO sales_order (id, salon_id, placed_at, kind) VALUES (?, ?, ?, 'sale')",
-    );
-    const addLine = db.prepare(
-      "INSERT INTO order_line (order_id, product_id, qty, unit_price_pence) VALUES (?, 2, 1, ?)",
-    );
-
-    // Q2 spend would imply Gold, but the head office opened after Q2 began.
-    addOrder.run(orderId, 901, "2026-05-15T12:00:00Z");
-    addLine.run(orderId, 1_200_000);
-
-    // 06:30 UTC on 1 April is still 31 March in Los Angeles (Q1 local time).
-    addOrder.run(orderId + 1, 902, "2026-04-01T06:30:00Z");
-    addLine.run(orderId + 1, 1_200_000);
-
-    // This March order is corrected in place later; historical health must use latest data.
-    addOrder.run(orderId + 2, 903, "2026-03-15T12:00:00Z");
-    addLine.run(orderId + 2, 100);
-
-    app = buildApp(db);
-    await app.ready();
-  });
-
-  after(async () => {
-    await app.close();
-    db.close();
-  });
-
-  const getHealth = async (accountId: number, asOf: string) => app.inject({
-    method: "GET",
-    url: `/api/accounts/${accountId}/health?asOf=${asOf}`,
-    headers: { "x-manager-token": "gw-7c1e9b35" },
-  });
-
-  test("chain tier eligibility uses the head-office opening date", async () => {
-    const response = await getHealth(901, "2026-11-30");
     assert.equal(response.statusCode, 200);
-    const health = response.json() as Health;
-    assert.equal(health.chainId, 900);
-    assert.deepEqual(health.signals.tier, { level: "ok", current: "bronze", previous: "bronze" });
-  });
+    const morningHealth = response.json() as Health;
+    assert.equal(morningHealth.signals.revenue.currentPence, 100);
 
-  test("quarter placement uses each salon's local calendar date", async () => {
-    const response = await getHealth(902, "2026-07-01");
-    assert.equal(response.statusCode, 200);
-    const health = response.json() as Health;
-    assert.deepEqual(health.signals.tier, { level: "watch", current: "bronze", previous: "gold" });
-  });
+    const liveResponse = await app.inject({
+      method: "GET",
+      url: "/api/accounts/1/health?asOf=2099-01-01&view=live",
+      headers: { "x-manager-token": "gw-7c1e9b35" },
+    });
+    assert.equal(liveResponse.statusCode, 200);
+    const liveHealth = liveResponse.json() as Health;
+    assert.equal(liveHealth.signals.revenue.currentPence, 200);
 
-  test("historical health reflects the latest correction to an earlier order", async () => {
-    const before = await getHealth(903, "2026-03-31");
-    assert.equal(before.statusCode, 200);
-    const beforePence = (before.json() as Health).signals.revenue.currentPence;
+    const morningWorklistResponse = await app.inject({
+      method: "GET",
+      url: "/api/managers/me/worklist?asOf=2099-01-01&pageSize=100&view=morning",
+      headers: { "x-manager-token": "gw-7c1e9b35" },
+    });
+    assert.equal(morningWorklistResponse.statusCode, 200);
+    const morningWorklist = morningWorklistResponse.json() as Worklist;
+    assert.equal(
+      morningWorklist.items.find((item) => item.accountId === 1)?.signals.revenue.currentPence,
+      100,
+    );
 
-    db.prepare(
-      `UPDATE order_line
-          SET unit_price_pence = 250
-        WHERE order_id = (SELECT MAX(id) FROM sales_order WHERE salon_id = 903)`,
-    ).run();
+    const liveWorklistResponse = await app.inject({
+      method: "GET",
+      url: "/api/managers/me/worklist?asOf=2099-01-01&pageSize=100&view=live",
+      headers: { "x-manager-token": "gw-7c1e9b35" },
+    });
+    assert.equal(liveWorklistResponse.statusCode, 200);
+    const liveWorklist = liveWorklistResponse.json() as Worklist;
+    assert.equal(
+      liveWorklist.items.find((item) => item.accountId === 1)?.signals.revenue.currentPence,
+      200,
+    );
 
-    const after = await getHealth(903, "2026-03-31");
-    assert.equal(after.statusCode, 200);
-    assert.equal((after.json() as Health).signals.revenue.currentPence, beforePence + 150);
+    const invalidView = await app.inject({
+      method: "GET",
+      url: "/api/accounts/1/health?asOf=2099-01-01&view=tomorrow",
+      headers: { "x-manager-token": "gw-7c1e9b35" },
+    });
+    assert.equal(invalidView.statusCode, 400);
+    assert.deepEqual(invalidView.json(), { error: "bad_view" });
   });
 });

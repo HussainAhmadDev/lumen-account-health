@@ -71,3 +71,20 @@ export function getProducts(db: DatabaseSync): Product[] {
   return listProducts(db);
 }
 
+
+/** Returns the head office and all branches for the requested account's chain. */
+export function getManagerChainMembers(
+  db: DatabaseSync,
+  manager: ManagerInfo,
+  account: Account,
+  asOf: string,
+): Account[] {
+  const headOfficeId = account.parentId ?? account.id;
+  return listAccounts(db, manager, asOf)
+    .filter((member) => (member.parentId ?? member.id) === headOfficeId)
+    .sort((left, right) => {
+      if (left.id === headOfficeId) return -1;
+      if (right.id === headOfficeId) return 1;
+      return left.name.localeCompare(right.name) || left.id - right.id;
+    });
+}

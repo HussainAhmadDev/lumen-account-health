@@ -24,8 +24,7 @@ The health calculation is kept separate from persistence:
 - `health/calc.ts` contains date and arithmetic helpers.
 - `health/rules.ts` contains the assessment thresholds.
 - `health/signals.ts` calculates the five health signals from plain input data.
-- `repositories/health.repository.ts` loads the data needed by the calculation and applies either the live request-time view or the explicit salon-local 06:00 morning cutoff.
-- `routes/query-parsers.ts` validates the additive `view=live|morning` query parameter. The shared response contract remains unchanged.
+- `repositories/health.repository.ts` loads the data needed by the calculation.
 
 ## Public types
 
@@ -43,6 +42,16 @@ same set of health data queries independently for every salon in the book.
 ## Chain behaviour
 
 The existing behaviour is preserved: an account is evaluated with its head office and its direct
-branches. Chain closures are treated as closed only when every active chain member is closed for the same
-local calendar dates. This is an explicit assessment assumption documented in `NOTES.md`: if any
-member remains open, the chain remains operational.
+branches. Chain closures are treated as closed only when every chain member is closed for the same
+dates. This is the current assessment implementation, not a newly introduced business rule.
+
+## Morning snapshot and live health
+
+The health and worklist endpoints accept `view=morning|live`:
+
+- `morning` is the default for backwards compatibility. It includes orders placed before the selected salon-local date and orders placed through exactly 06:00:00 on that date.
+- `live` includes all orders placed on or before the selected salon-local date, including orders after 06:00 on that date.
+
+The cutoff uses `placed_at` in each salon's IANA timezone. The timestamp is compared to millisecond precision, so `06:00:00.000` is included and `06:00:00.001` is not.
+
+`GET /api/accounts/:id/chain` returns the head office and its branches in the authenticated manager's book. The account detail page uses it to show the chain structure and link between locations. The worklist continues to list only the head office once.

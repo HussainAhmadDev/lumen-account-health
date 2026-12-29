@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 export type Loaded<T> =
   | { state: "loading" }
   | { state: "error"; message: string }
-  | { state: "ready"; data: T; refreshing?: boolean };
+  | { state: "ready"; data: T; refreshing?: boolean; updatedAt: number };
 
 /** Runs `load` when `deps` change. Data already on screen stays there while the next load runs. */
 export function useLoad<T>(
@@ -19,7 +19,7 @@ export function useLoad<T>(
     setResult((last) => (last.state === "ready" ? { ...last, refreshing: true } : { state: "loading" }));
     load().then(
       (data) => {
-        if (current) setResult({ state: "ready", data });
+        if (current) setResult({ state: "ready", data, updatedAt: Date.now() });
       },
       (error: unknown) => {
         if (current) setResult({ state: "error", message: error instanceof Error ? error.message : String(error) });

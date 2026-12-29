@@ -4,7 +4,7 @@
 The seed has 45 salons, 1,265 orders and about 10,500 lines in a year: roughly 30 orders a salon a year, 8 lines an order. **Assumed** (not given): 20,000 salons, 200 managers, so about 600,000 orders and 5 million lines a year, a few orders a second at peak, and about 100 salons per book.
 
 ## Computing and freshness
-Adil clarified that health must update within five minutes of an order, and the 07:00 view must include all data up to 06:00 local time. The current API computes health on read, and the web UI refreshes the worklist and account health every four minutes. At 20,000 salons I would **precompute, and refresh on change**:
+The owner clarified that health must update within five minutes of an order, and the 07:00 view must include all data up to 06:00 local time. The current API computes health on read, and the web UI refreshes the worklist and account health every four minutes. At 20,000 salons I would **precompute, and refresh on change**:
 
 A **health entity** is what one health result describes: a chain (identified by its head office) or a standalone salon. `health_entity_id = coalesce(parent_id, id)`, so it is never null.
 
@@ -23,9 +23,9 @@ nightly, per time zone:  recompute every entity into account_health_current
 API list:                reads account_health_current
 ```
 
-- **Order freshness in this exercise:** live health requests calculate from database rows placed up to the request time. The worklist and account page poll every four minutes, leaving a small buffer under Adil's five-minute requirement. There is no health cache to invalidate in this SQLite exercise. In production, synchronously recompute the affected entity when an order or return commits, then retain polling as a fallback; event-driven push can reduce perceived delay further. A per-entity advisory lock stops concurrent writes overwriting each other's health snapshots.
+- **Order freshness in this exercise:** the API computes health from the database on each request. The worklist and account page poll every four minutes, leaving a small buffer under the owner's five-minute requirement. There is no health cache to invalidate in this SQLite exercise. In production, synchronously recompute the affected entity when an order or return commits, then retain polling as a fallback; event-driven push can reduce perceived delay further. A per-entity advisory lock stops concurrent writes overwriting each other's health snapshots.
 - **The outbox worker** handles only the second path, where a few seconds' delay is acceptable. It recomputes whole entities, so retries are safe. Alert on the age of the oldest row.
-- **Morning cutoff in this exercise:** the explicit `view=morning` mode includes orders on earlier local dates and orders on the `asOf` date placed at or before exactly 06:00:00 in each salon's timezone. The 06:00:00 boundary is inclusive; later seconds and fractional seconds are excluded. Adil confirmed that `placed_at` is authoritative: an order placed at 05:55 and received at 06:10 belongs in the 07:00 view. Normal API requests use live mode without the 06:00 cutoff, so a 09:00 order appears by the next four-minute poll. The supplied schema only has `placed_at`; a production ingestion pipeline can add `recorded_at` for audit/latency monitoring, but must use `placed_at` for this business rule.
+- **Morning cutoff in this exercise:** when calculating an `asOf` date, include orders placed on earlier local dates and orders placed on the `asOf` date at or before 06:00 in each salon's timezone. The 06:00 boundary is inclusive. The supplied schema only has `placed_at`, so this implementation uses that timestamp. A production ingestion pipeline should add `recorded_at` and apply the cutoff to receipt time if "everything up to 06:00" means everything received by Lumen by then, including late-arriving orders.
 - **Nightly refresh:** windows move and salons become late without any event.
 - Assignment changes need no recompute: they change who may see a result, not the result.
 - **Account page:** compute on read (one chain is cheap), so the page "in the salon" is never stale. The list reads the table.
@@ -37,7 +37,7 @@ API list:                reads account_health_current
 - `account_health_current(health_entity_id bigint PRIMARY KEY, chain_id bigint NULL, status, rank_key, payload jsonb, rules_version, computed_at)`. `chain_id` is metadata and is null for a standalone salon.
 - `assignment` with a `daterange` and an exclusion constraint so a salon never has two holders; index `(manager_id, period)`.
 - Worklist: join the manager's assigned salons to current health on `health_entity_id`, order by `rank_key`, use keyset pagination. About 100 rows per manager needs no cache.
-- A past `asOf` is computed on demand from the latest records, including later corrections to earlier orders. It is not a point-in-time reconstruction of what the manager knew then. If the business later needs that audit view, retain order versions/correction events and daily snapshots, partitioned by month.
+- A past `asOf` is computed on demand; if it must show what a manager saw then, keep a daily snapshot, partitioned by month.
 
 ## Corrections after the fact
 Never edit an order silently: record a reversing or return line, or a new version with `recorded_at`. A correction updates the rollup for the **original** date and follows the same two paths: a single correction recomputes in its own transaction, a bulk one goes through the outbox. The worker recomputes from the rollup and never adds deltas. A nightly reconciliation compares rollup with base tables.
@@ -57,4 +57,4 @@ They conflict only if one number serves both, so they do not share a store.
 Left out on purpose: a streaming platform, separate analytics database and caching layer. A few writes a second does not justify them.
 
 ## Open questions
-Real salon and manager counts? How are corrections represented and audited in the production order system? How are the morning view and precomputed health snapshots scheduled across local time zones?
+How do orders arrive and how late can they be? Real salon and manager counts? Must past health be reproducible? How are orders delivered and timestamped, including late-arriving orders?

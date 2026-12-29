@@ -1,7 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { Account, Health } from "../../../shared/src/types.ts";
+import type { Account, Health, HealthView } from "../../../shared/src/types.ts";
 import { computeHealth } from "../health/signals.ts";
-import type { HealthView } from "../health/calc.ts";
 import { loadAccountHealthData, productMap } from "../repositories/health.repository.ts";
 
 /** Calculates health for multiple accounts using data loaded in batches. */
@@ -9,12 +8,11 @@ export function getAccountsHealth(
   db: DatabaseSync,
   accounts: Account[],
   asOf: string,
-  view: HealthView = "live",
-  now: Date = new Date(),
+  view: HealthView = "morning",
 ): Map<number, Health> {
   if (accounts.length === 0) return new Map();
 
-  const healthDataByAccount = loadAccountHealthData(db, accounts, asOf, view, now);
+  const healthDataByAccount = loadAccountHealthData(db, accounts, asOf, view);
   const products = productMap(db);
   const result = new Map<number, Health>();
 
@@ -40,10 +38,9 @@ export function getAccountHealth(
   db: DatabaseSync,
   account: Account,
   asOf: string,
-  view: HealthView = "live",
-  now: Date = new Date(),
+  view: HealthView = "morning",
 ): Health {
-  const health = getAccountsHealth(db, [account], asOf, view, now).get(account.id);
+  const health = getAccountsHealth(db, [account], asOf, view).get(account.id);
   if (!health) throw new Error(`Health could not be calculated for account ${account.id}`);
   return health;
 }

@@ -1,8 +1,8 @@
 import { DatePicker } from "./DatePicker.tsx";
+import { HealthViewToolbar } from "./HealthViewToolbar.tsx";
 import { useEffect, useRef, useState } from "react";
-import type { Status } from "../../shared/src/types.ts";
+import type { HealthView, Status } from "../../shared/src/types.ts";
 import { api } from "./api.ts";
-import type { HealthView } from "./api.ts";
 import { Badge, capitalise, Failed, Loading, Mark, Notice } from "./ui.tsx";
 import { LEVEL_LABEL, REASON_LABEL, STATUS_LABEL } from "./labels.ts";
 import { useLoad } from "./useLoad.ts";
@@ -23,10 +23,10 @@ type Props = {
   /** Goes up on each return from an account, so the list reloads behind what is on screen. */
   visit: number;
   view: HealthView;
-  onView: (view: HealthView) => void;
+  onViewChange: (view: HealthView) => void;
 };
 
-export function WorklistPage({ token, asOf, onAsOf, onOpen, visit, view, onView }: Props) {
+export function WorklistPage({ token, asOf, onAsOf, onOpen, visit, view, onViewChange }: Props) {
   const [filter, setFilter] = useState<Status | "all">("all");
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
@@ -36,7 +36,7 @@ export function WorklistPage({ token, asOf, onAsOf, onOpen, visit, view, onView 
   }, [query]);
 
   // The page number belongs to one date, filter and search; changing any of them starts at page 1.
-  const key = JSON.stringify([asOf, filter, search, view]);
+  const key = JSON.stringify([asOf, filter, search]);
   const [paging, setPaging] = useState({ key, page: 1 });
   const page = paging.key === key ? paging.page : 1;
 
@@ -76,21 +76,15 @@ export function WorklistPage({ token, asOf, onAsOf, onOpen, visit, view, onView 
         <h1>Who to visit</h1>
         <p className="muted">Most urgent salons first</p>
       </div>
+      <HealthViewToolbar
+        view={view}
+        onChange={onViewChange}
+        updatedAt={result.state === "ready" ? result.updatedAt : undefined}
+        refreshing={result.state === "ready" && Boolean(result.refreshing)}
+        onRefresh={result.retry}
+      />
       <div className="board">
         <aside className="toolbar" aria-label="Find salons">
-          <div className="tabs view-switch" role="group" aria-label="Health data view">
-            <button type="button" aria-pressed={view === "live"} onClick={() => onView("live")}>
-              Live
-            </button>
-            <button type="button" aria-pressed={view === "morning"} onClick={() => onView("morning")}>
-              07:00 morning
-            </button>
-          </div>
-          <p className="hint">
-            {view === "morning"
-              ? "Includes orders placed by 06:00 in each salon's local time."
-              : "Live data; new orders appear on the next refresh, within four minutes."}
-          </p>
           <input
             type="search"
             aria-label="Search all salons by name or city"

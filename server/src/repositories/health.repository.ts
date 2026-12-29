@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { Account } from "../../../shared/src/types.ts";
-import { commonClosures, isIncludedInHealthView, localDate } from "../health/calc.ts";
-import type { HealthView, Range } from "../health/calc.ts";
+import type { Account, HealthView } from "../../../shared/src/types.ts";
+import { commonClosures, isAtOrBeforeMorningCutoff, localDate } from "../health/calc.ts";
+import type { Range } from "../health/calc.ts";
 import type { Line, ProductInfo, SalonData, Treatment } from "../health/signals.ts";
 import { listProducts } from "./account.repository.ts";
 
@@ -88,7 +88,6 @@ function loadLinesBySalon(
   members: ChainMemberRow[],
   asOf: string,
   view: HealthView,
-  now: Date,
 ): Map<number, Line[]> {
   const linesBySalon = new Map<number, Line[]>();
   if (memberIds.length === 0) return linesBySalon;
@@ -111,7 +110,8 @@ function loadLinesBySalon(
     if (!timezone) continue;
 
     const date = localDate(row.placed_at, timezone);
-    if (!isIncludedInHealthView(row.placed_at, timezone, asOf, view, now)) continue;
+    if (view === "morning" && !isAtOrBeforeMorningCutoff(row.placed_at, timezone, asOf)) continue;
+    if (view === "live" && date > asOf) continue;
 
     const lines = linesBySalon.get(row.salon_id) ?? [];
     lines.push({
@@ -210,20 +210,18 @@ function buildChainData(
   linesBySalon: Map<number, Line[]>,
   treatmentsBySalon: Map<number, Treatment[]>,
   closuresBySalon: Map<number, Range[]>,
-  asOf: string,
 ): AccountHealthData {
-  const activeMembers = members.filter(({ opened_on }) => opened_on <= asOf);
-  const memberIds = activeMembers.map(({ id }) => id);
-  // Chain eligibility follows the head office, not the earliest branch date.
-  const headOffice = members.find(({ id }) => id === chainHeadId(account));
-  const openedOn = headOffice?.opened_on ?? account.openedOn;
+  const memberIds = members.map(({ id }) => id);
+  const openedOn = members
+    .map(({ opened_on }) => opened_on)
+    .sort()[0] ?? account.openedOn;
 
   return {
     data: {
       openedOn,
       lines: memberIds.flatMap((id) => linesBySalon.get(id) ?? []),
       treatments: memberIds.flatMap((id) => treatmentsBySalon.get(id) ?? []),
-      closures: commonClosures(activeMembers.map(({ id }) => closuresBySalon.get(id) ?? [])),
+      closures: commonClosures(memberIds.map((id) => closuresBySalon.get(id) ?? [])),
     },
     chainId: members.length > 1 || account.parentId !== null
       ? chainHeadId(account)
@@ -239,8 +237,7 @@ export function loadAccountHealthData(
   db: DatabaseSync,
   accounts: Account[],
   asOf: string,
-  view: HealthView = "live",
-  now: Date = new Date(),
+  view: HealthView = "morning",
 ): Map<number, AccountHealthData> {
   if (accounts.length === 0) return new Map();
 
@@ -249,7 +246,7 @@ export function loadAccountHealthData(
   const memberIds = getAllMemberIds(membersByHead);
   const allMembers = [...membersByHead.values()].flat();
 
-  const linesBySalon = loadLinesBySalon(db, memberIds, allMembers, asOf, view, now);
+  const linesBySalon = loadLinesBySalon(db, memberIds, allMembers, asOf, view);
   const treatmentsBySalon = loadTreatmentsBySalon(db, memberIds);
   const closuresBySalon = loadClosuresBySalon(db, memberIds);
 
@@ -264,7 +261,6 @@ export function loadAccountHealthData(
         linesBySalon,
         treatmentsBySalon,
         closuresBySalon,
-        asOf,
       ),
     );
   }
