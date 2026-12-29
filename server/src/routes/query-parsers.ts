@@ -1,6 +1,7 @@
 import { today } from "../dates.ts";
 import { HttpError } from "../errors.ts";
 import { isCalendarDate } from "../health/calc.ts";
+import type { HealthView } from "../health/calc.ts";
 
 export function parseAsOf(value: unknown): string {
   if (value === undefined) return today();
@@ -24,4 +25,11 @@ export function parsePositiveInteger(
   }
 
   return parsed;
+}
+
+/** The morning view applies the inclusive 06:00 local-time cutoff; live is uncut. */
+export function parseHealthView(value: unknown): HealthView {
+  if (value === undefined || value === "live") return "live";
+  if (value === "morning") return "morning";
+  throw new HttpError(400, "bad_view");
 }

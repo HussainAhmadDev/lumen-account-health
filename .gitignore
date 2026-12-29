@@ -11,4 +11,3 @@ test-results/
 npm-debug.log*
 node_modules/
 dist/
-server/data

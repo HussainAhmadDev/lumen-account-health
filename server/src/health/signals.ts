@@ -65,6 +65,42 @@ export function tierFor(spendPence: number): Tier {
   return spendPence >= RULES.tierPence.silver ? "silver" : "bronze";
 }
 
+function quarterRangeEndingBefore(asOf: string, quartersBack: number): Range {
+  const date = new Date(`${asOf}T00:00:00Z`);
+  const currentQuarterStartMonth = Math.floor(date.getUTCMonth() / 3) * 3;
+  const quarterStart = new Date(Date.UTC(
+    date.getUTCFullYear(),
+    currentQuarterStartMonth - 3 * quartersBack,
+    1,
+  ));
+  const nextQuarterStart = new Date(Date.UTC(
+    quarterStart.getUTCFullYear(),
+    quarterStart.getUTCMonth() + 3,
+    1,
+  ));
+  return {
+    from: quarterStart.toISOString().slice(0, 10),
+    to: addDays(nextQuarterStart.toISOString().slice(0, 10), -1),
+  };
+}
+
+function netValue(value: number, kind: Line["kind"]): number {
+  // The seed stores return quantities as negative values. Normalise by order
+  // kind as well, so a positive return line cannot accidentally increase spend.
+  return kind === "return" ? -Math.abs(value) : value;
+}
+
+function spendInRange(lines: Line[], range: Range): number {
+  return lines.reduce(
+    (total, line) => total + (
+      line.date >= range.from && line.date <= range.to
+        ? netValue(line.pence, line.kind)
+        : 0
+    ),
+    0,
+  );
+}
+
 function summariseSpend(
   lines: Line[],
   range: Range,
@@ -78,13 +114,17 @@ function summariseSpend(
   for (const line of lines) {
     if (line.date < range.from || line.date > range.to) continue;
 
-    result.pence += line.pence;
+    // A return reduces the period in which the return itself occurred.
+    result.pence += netValue(line.pence, line.kind);
 
     const productId = currentProduct(line.productId, products);
     if (productId === null) continue;
 
     const previousQuantity = result.quantityByProduct.get(productId) ?? 0;
-    result.quantityByProduct.set(productId, previousQuantity + line.qty);
+    result.quantityByProduct.set(
+      productId,
+      previousQuantity + netValue(line.qty, line.kind),
+    );
   }
 
   return result;
@@ -150,40 +190,29 @@ function calculateCadence(
     ),
   ].sort();
 
-  const lastOrderDate = orderDates.at(-1);
-  if (lastOrderDate === undefined) {
-    return {
-      level: null,
-      daysSinceLastOrder: null,
-      usualGapDays: null,
-    };
+  if (orderDates.length < RULES.cadence.minOrderDays) {
+    return { level: null, daysSinceLastOrder: null, usualGapDays: null };
   }
 
-  const openDaysBetween = (from: string, to: string) =>
+  const recentOrderDates = orderDates.slice(-(RULES.cadence.gapCount + 1));
+  const openDaysBetween = (from: string, to: string) => Math.max(
+    1,
     daysBetween(from, to) - closedDays(
       { from: addDays(from, 1), to },
       data.closures,
-    );
-
-  const daysSinceLastOrder = daysBetween(lastOrderDate, asOf);
-  if (orderDates.length < RULES.cadence.minOrderDays) {
-    return {
-      level: null,
-      daysSinceLastOrder,
-      usualGapDays: null,
-    };
-  }
-
-  const historicalGaps = orderDates
-    .slice(1)
-    .map((date, index) => openDaysBetween(orderDates[index]!, date));
-  const usualGap = median(historicalGaps);
-  const salonIsCurrentlyClosed = data.closures.some(
-    (closure) => closure.from <= asOf && asOf <= closure.to,
+    ),
   );
-  const lateness = salonIsCurrentlyClosed || usualGap <= 0
-    ? 0
-    : openDaysBetween(lastOrderDate, asOf) / usualGap;
+  const gaps = recentOrderDates.slice(1).map((date, index) =>
+    openDaysBetween(recentOrderDates[index]!, date),
+  );
+  const usualGap = Math.max(1, median(gaps));
+  const lastOrderDate = orderDates.at(-1)!;
+  const daysSinceLastOrder = Math.max(0, daysBetween(lastOrderDate, asOf) - closedDays(
+    { from: addDays(lastOrderDate, 1), to: asOf },
+    data.closures,
+  ));
+  // Closure days have already been removed from both elapsed time and gaps.
+  const lateness = daysSinceLastOrder / usualGap;
 
   const level: Level = lateness > RULES.cadence.riskAbove
     ? "risk"
@@ -199,52 +228,15 @@ function calculateCadence(
 }
 
 function calculateDroppedProducts(
-  data: SalonData,
+  previousSpend: SpendWindow,
   currentSpend: SpendWindow,
-  currentWindowStart: string,
-  asOf: string,
-  products: Map<number, ProductInfo>,
 ): Health["signals"]["dropped"] {
-  const activeTreatments = data.treatments.filter(
-    (treatment) =>
-      treatment.addedOn <= asOf &&
-      (treatment.removedOn === null || treatment.removedOn > asOf),
-  );
-  const retiredTreatments = data.treatments.filter(
-    (treatment) => treatment.removedOn !== null && treatment.removedOn <= asOf,
-  );
-
-  const activeMenuProducts = getCurrentMenuProducts(activeTreatments, products);
-  const retiredMenuProducts = getCurrentMenuProducts(retiredTreatments, products);
-  const earlierPurchases = new Map<number, { quantity: number; orderDates: Set<string> }>();
-
-  for (const line of data.lines) {
-    if (line.date >= currentWindowStart) continue;
-
-    const productId = currentProduct(line.productId, products);
-    if (productId === null) continue;
-
-    const purchase = earlierPurchases.get(productId) ?? {
-      quantity: 0,
-      orderDates: new Set<string>(),
-    };
-    purchase.quantity += line.qty;
-    if (line.kind === "sale") purchase.orderDates.add(line.date);
-    earlierPurchases.set(productId, purchase);
-  }
-
-  // Retired-treatment-only products are not counted as lost sales.
   const droppedProductIds = sortProductIds(
-    [...earlierPurchases]
-      .filter(([, purchase]) =>
-        purchase.quantity > 0 &&
-        purchase.orderDates.size >= RULES.dropped.minEarlierOrderDays,
+    [...previousSpend.quantityByProduct]
+      .filter(([productId, previousQuantity]) =>
+        previousQuantity > 0 && (currentSpend.quantityByProduct.get(productId) ?? 0) <= 0,
       )
-      .map(([productId]) => productId)
-      .filter((productId) =>
-        (currentSpend.quantityByProduct.get(productId) ?? 0) <= 0 &&
-        (activeMenuProducts.has(productId) || !retiredMenuProducts.has(productId)),
-      ),
+      .map(([productId]) => productId),
   );
 
   const level: Level = droppedProductIds.length === 0
@@ -253,10 +245,7 @@ function calculateDroppedProducts(
       ? "watch"
       : "risk";
 
-  return {
-    level,
-    products: droppedProductIds,
-  };
+  return { level, products: droppedProductIds };
 }
 
 export function computeHealth(
@@ -278,8 +267,6 @@ export function computeHealth(
   const currentSpend = summariseSpend(data.lines, currentRange, products);
   const previousSpend = summariseSpend(data.lines, previousRange, products);
 
-  // A salon opened during the previous period has no full comparison period yet.
-  const hasComparableHistory = data.openedOn <= previousRange.from;
   const activeTreatments = data.treatments.filter(
     (treatment) =>
       treatment.addedOn <= asOf &&
@@ -287,50 +274,38 @@ export function computeHealth(
   );
   const requiredProducts = getCurrentMenuProducts(activeTreatments, products);
 
-  const currentOpenDays = windowDays - closedDays(currentRange, data.closures);
-  const previousOpenDays = windowDays - closedDays(previousRange, data.closures);
+  const currentTierRange = quarterRangeEndingBefore(asOf, 1);
+  const previousTierRange = quarterRangeEndingBefore(asOf, 2);
+  const currentQuarterSpend = spendInRange(data.lines, currentTierRange);
+  const previousQuarterSpend = spendInRange(data.lines, previousTierRange);
+  const currentTier = tierFor(currentQuarterSpend);
+  const previousTier = data.openedOn > previousTierRange.from
+    ? currentTier
+    : tierFor(previousQuarterSpend);
+  const tierDrop = TIER_RANK[previousTier] - TIER_RANK[currentTier];
 
   let revenueLevel: Level | null = null;
   let revenueChange: number | null = null;
+  if (previousSpend.pence > 0) {
+    const rawChange = (currentSpend.pence - previousSpend.pence) / previousSpend.pence;
+    revenueChange = round(rawChange, 2);
 
-  if (hasComparableHistory && previousSpend.pence > 0) {
-    revenueChange = round(
-      (currentSpend.pence - previousSpend.pence) / previousSpend.pence,
-      2,
-    );
-
-    if (currentOpenDays > 0 && previousOpenDays > 0) {
-      // Compare spend per open day so a closure is not mistaken for lost business.
-      // Cross multiplication avoids floating-point boundary errors at exact thresholds.
-      const changePerOpenDay = (
-        currentSpend.pence * previousOpenDays -
-        previousSpend.pence * currentOpenDays
-      ) / (previousSpend.pence * currentOpenDays);
-
-      revenueLevel = changePerOpenDay <= RULES.revenue.riskAtOrBelow
-        ? "risk"
-        : changePerOpenDay <= RULES.revenue.watchAtOrBelow
-          ? "watch"
-          : "ok";
-    }
+    // Compare integer pence against the exact 90% and 70% boundaries. This
+    // avoids floating-point edge cases at precisely -10% and -30%.
+    const currentTimesTen = BigInt(currentSpend.pence) * 10n;
+    const previousTimesNine = BigInt(previousSpend.pence) * 9n;
+    const previousTimesSeven = BigInt(previousSpend.pence) * 7n;
+    revenueLevel = currentTimesTen < previousTimesSeven
+      ? "risk"
+      : currentTimesTen < previousTimesNine
+        ? "watch"
+        : "ok";
   }
-
-  const currentTier = tierFor(currentSpend.pence);
-  const previousTier = hasComparableHistory
-    ? tierFor(previousSpend.pence)
-    : currentTier;
-  const tierDrop = TIER_RANK[previousTier] - TIER_RANK[currentTier];
 
   const signals: Health["signals"] = {
     coverage: calculateCoverage(requiredProducts, currentSpend),
     cadence: calculateCadence(data, asOf),
-    dropped: calculateDroppedProducts(
-      data,
-      currentSpend,
-      currentRange.from,
-      asOf,
-      products,
-    ),
+    dropped: calculateDroppedProducts(previousSpend, currentSpend),
     revenue: {
       level: revenueLevel,
       currentPence: currentSpend.pence,
@@ -338,7 +313,7 @@ export function computeHealth(
       change: revenueChange,
     },
     tier: {
-      level: tierDrop >= 2 ? "risk" : tierDrop === 1 ? "watch" : "ok",
+      level: tierDrop > 0 ? "watch" : "ok",
       current: currentTier,
       previous: previousTier,
     },
@@ -354,10 +329,14 @@ export function computeHealth(
   const flaggedSignals = orderedSignals.filter(
     ([level]) => level === "watch" || level === "risk",
   );
-  const hasRisk = flaggedSignals.some(([level]) => level === "risk");
-  const status: Status = hasRisk
-    ? "at_risk"
+  const worstLevel = flaggedSignals.some(([level]) => level === "risk")
+    ? "risk"
     : flaggedSignals.length > 0
+      ? "watch"
+      : "ok";
+  const status: Status = worstLevel === "risk"
+    ? "at_risk"
+    : worstLevel === "watch"
       ? "watch"
       : "healthy";
 
@@ -377,18 +356,18 @@ const STATUS_ORDER: Record<Status, number> = {
   healthy: 2,
 };
 
-/** Sorts accounts worst-first, using signal severity and revenue as tie-breakers. */
-export function byPriority(first: Health, second: Health): number {
-  const riskCount = (health: Health) =>
-    Object.values(health.signals).filter((signal) => signal.level === "risk").length;
-  const revenueAtStake = (health: Health) =>
-    Math.max(health.signals.revenue.currentPence, health.signals.revenue.previousPence);
+const TIER_ORDER: Record<Tier, number> = {
+  gold: 0,
+  silver: 1,
+  bronze: 2,
+};
 
+/** Adil's exact worklist order: status, tier, previous 90-day net spend, account id. */
+export function byPriority(first: Health, second: Health): number {
   return (
     STATUS_ORDER[first.status] - STATUS_ORDER[second.status] ||
-    riskCount(second) - riskCount(first) ||
-    second.reasons.length - first.reasons.length ||
-    revenueAtStake(second) - revenueAtStake(first) ||
+    TIER_ORDER[first.tier] - TIER_ORDER[second.tier] ||
+    second.signals.revenue.previousPence - first.signals.revenue.previousPence ||
     first.accountId - second.accountId
   );
 }

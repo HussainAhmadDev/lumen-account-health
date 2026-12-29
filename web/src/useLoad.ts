@@ -6,7 +6,11 @@ export type Loaded<T> =
   | { state: "ready"; data: T; refreshing?: boolean };
 
 /** Runs `load` when `deps` change. Data already on screen stays there while the next load runs. */
-export function useLoad<T>(load: () => Promise<T>, deps: unknown[]): Loaded<T> & { retry: () => void } {
+export function useLoad<T>(
+  load: () => Promise<T>,
+  deps: unknown[],
+  refreshIntervalMs = 0,
+): Loaded<T> & { retry: () => void } {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<Loaded<T>>({ state: "loading" });
 
@@ -25,6 +29,12 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]): Loaded<T> &
       current = false;
     };
   }, [...deps, attempt]);
+
+  useEffect(() => {
+    if (refreshIntervalMs <= 0) return;
+    const timer = window.setInterval(() => setAttempt((n) => n + 1), refreshIntervalMs);
+    return () => window.clearInterval(timer);
+  }, [refreshIntervalMs]);
 
   return { ...result, retry: () => setAttempt((n) => n + 1) };
 }

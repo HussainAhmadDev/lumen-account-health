@@ -81,7 +81,7 @@ export function listAccounts(
             WHERE EXISTS (
               SELECT 1
                 FROM assignment a
-               WHERE a.salon_id = s.id
+               WHERE a.salon_id = COALESCE(s.parent_id, s.id)
                  AND a.manager_id = ?
                  AND a.from_date <= ?
                  AND (a.to_date IS NULL OR a.to_date >= ?)
@@ -105,7 +105,7 @@ export function findAccount(
     : `AND EXISTS (
          SELECT 1
            FROM assignment a
-          WHERE a.salon_id = s.id
+          WHERE a.salon_id = COALESCE(s.parent_id, s.id)
             AND a.manager_id = ?
             AND a.from_date <= ?
             AND (a.to_date IS NULL OR a.to_date >= ?)

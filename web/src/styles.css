@@ -41,6 +41,8 @@ button.link { min-height: 44px; min-width: 44px; padding: 0; border: 0; backgrou
 .tabs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .tabs button { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 44px; padding: 6px 10px; text-align: left; border: 1px solid transparent; border-radius: 8px; background: none; }
 .tabs button:hover { background: var(--wash); }
+.view-switch { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.view-switch button { justify-content: center; }
 .tabs b { font-size: 17px; }
 .tabs .at_risk .mark { color: var(--risk); }
 .tabs .watch .mark { color: var(--watch); }
@@ -152,6 +154,7 @@ th { font-size: 13px; font-weight: 500; color: var(--soft); background: var(--bg
 @media (min-width: 600px) and (max-width: 859px) {
   .toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
   .toolbar .tabs { grid-column: 1 / -1; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .toolbar .view-switch { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .toolbar .hint { grid-column: 1 / -1; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

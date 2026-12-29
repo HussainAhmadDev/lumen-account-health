@@ -13,7 +13,8 @@ export class ApiFailure extends Error {
 }
 
 export type StatusCounts = Record<Status | "all", number>;
-export type WorklistQuery = { asOf: string; page: number; status: Status | "all"; q: string };
+export type HealthView = "live" | "morning";
+export type WorklistQuery = { asOf: string; page: number; status: Status | "all"; q: string; view?: HealthView };
 
 async function request(path: string, token: string): Promise<Response> {
   const response = await fetch(path, { headers: { "x-manager-token": token } });
@@ -43,11 +44,13 @@ export const api = {
   account: (token: string, id: number, asOf = "") => get<Account>(`/api/accounts/${id}${q(asOf)}`, token),
   orders: (token: string, id: number, asOf = "") => get<Order[]>(`/api/accounts/${id}/orders${q(asOf)}`, token),
   menu: (token: string, id: number, asOf = "") => get<MenuTreatment[]>(`/api/accounts/${id}/menu${q(asOf)}`, token),
-  health: (token: string, id: number, asOf: string) =>
-    get<Health>(`/api/accounts/${id}/health${q(asOf)}`, token),
+  health: (token: string, id: number, asOf: string, view: HealthView = "live") => {
+    const params = new URLSearchParams({ ...(asOf && { asOf }), view });
+    return get<Health>(`/api/accounts/${id}/health?${params}`, token);
+  },
   /** One page. Search and status are applied by the server to the whole book. */
-  worklist: async (token: string, { asOf, page, status, q }: WorklistQuery) => {
-    const params = new URLSearchParams({ page: String(page), ...(asOf && { asOf }), ...(q && { q }) });
+  worklist: async (token: string, { asOf, page, status, q, view = "live" }: WorklistQuery) => {
+    const params = new URLSearchParams({ page: String(page), view, ...(asOf && { asOf }), ...(q && { q }) });
     if (status !== "all") params.set("status", status);
     const response = await request(`/api/managers/me/worklist?${params}`, token);
     return {

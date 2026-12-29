@@ -56,7 +56,7 @@ export function HealthPanel({ health, isBranch, productName }: Props) {
         <Badge status={status} />
         <p>
           <strong>{reasons.length ? reasons.map((r) => REASON_LABEL[r]).join(", ") : "No warning signs"}</strong>
-          <span>{capitalise(tier)} tier on rolling 90-day spend (assumed meaning of quarterly)</span>
+          <span>{capitalise(tier)} tier on the last complete calendar quarter</span>
         </p>
       </div>
       <ul className="signals">
@@ -97,13 +97,13 @@ export function HealthPanel({ health, isBranch, productName }: Props) {
                 {bar(pence / most)}
               </span>
             ))}
-            <small>Status compares spend per open day.</small>
+            <small>Spend is net of returns. Closures are not adjusted.</small>
           </>,
         )}
         {card(
-          "Tier (90-day spend)",
+          "Tier (calendar quarter)",
           signals.tier.level,
-          `${capitalise(signals.tier.current)} now, ${capitalise(signals.tier.previous)} in the 90 days before`,
+          `${capitalise(signals.tier.current)} in the last complete quarter, ${capitalise(signals.tier.previous)} in the quarter before`,
         )}
       </ul>
       <div className="opportunities">

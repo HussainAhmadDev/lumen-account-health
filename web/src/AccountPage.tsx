@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { MenuTreatment, Order, Product } from "../../shared/src/types.ts";
 import { api } from "./api.ts";
+import type { HealthView } from "./api.ts";
 import { formatPence, formatPlacedAt } from "./format.ts";
 import { HealthPanel } from "./HealthPanel.tsx";
 import { capitalise, Failed, Loading, Notice } from "./ui.tsx";
@@ -10,6 +11,7 @@ type Props = {
   token: string;
   accountId: number;
   asOf: string;
+  view: HealthView;
   onBack: () => void;
 };
 
@@ -22,10 +24,10 @@ const PAGE_SIZE = 10;
 const day = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
 const formatDay = (date: string) => day.format(new Date(`${date}T00:00:00Z`));
 
-export function AccountPage({ token, accountId, asOf, onBack }: Props) {
+export function AccountPage({ token, accountId, asOf, view, onBack }: Props) {
   // Each part loads and fails on its own, so one bad request never blanks the page.
   const account = useLoad(() => api.account(token, accountId, asOf), [token, accountId, asOf]);
-  const health = useLoad(() => api.health(token, accountId, asOf), [token, accountId, asOf]);
+  const health = useLoad(() => api.health(token, accountId, asOf, view), [token, accountId, asOf, view], 4 * 60 * 1000);
   const orders = useLoad(() => api.orders(token, accountId, asOf), [token, accountId, asOf]);
   const menu = useLoad(() => api.menu(token, accountId, asOf), [token, accountId, asOf]);
   const products = useLoad(() => api.products(token), [token]);
@@ -84,6 +86,9 @@ export function AccountPage({ token, accountId, asOf, onBack }: Props) {
 
       {products.state === "error" && <Failed what="product names" message={products.message} retry={products.retry} />}
 
+      {view === "morning" && (
+        <p className="muted">Health uses orders placed by 06:00 in each chain member's local time.</p>
+      )}
       {health.state === "loading" && <Loading what="health" rows={4} />}
       {health.state === "error" && <Failed what="health" message={health.message} retry={health.retry} />}
       {health.state === "ready" && <HealthPanel health={health.data} isBranch={isBranch} productName={productName} />}

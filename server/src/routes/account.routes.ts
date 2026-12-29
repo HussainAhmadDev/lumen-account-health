@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { requireManager } from "../auth.ts";
 import { today } from "../dates.ts";
 import { HttpError } from "../errors.ts";
-import { parseAsOf } from "./query-parsers.ts";
+import { parseAsOf, parseHealthView } from "./query-parsers.ts";
 import {
   getAccountMenu,
   getAccountOrders,
@@ -17,7 +17,7 @@ type AccountParams = {
 };
 
 type AccountQuery = AccountParams & {
-  Querystring: { asOf?: unknown };
+  Querystring: { asOf?: unknown; view?: unknown };
 };
 
 function parseAccountId(value: string): number {
@@ -84,6 +84,7 @@ export async function registerAccountRoutes(app: FastifyInstance): Promise<void>
   app.get<AccountQuery>("/api/accounts/:id/health", async (request) => {
     const manager = requireManager(request);
     const asOf = parseAsOf(request.query.asOf);
+    const view = parseHealthView(request.query.view);
     const account = getManagerAccount(
       app.db,
       manager,
@@ -91,6 +92,6 @@ export async function registerAccountRoutes(app: FastifyInstance): Promise<void>
       asOf,
     );
 
-    return getAccountHealth(app.db, account, asOf);
+    return getAccountHealth(app.db, account, asOf, view);
   });
 }

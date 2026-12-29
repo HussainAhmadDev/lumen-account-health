@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ManagerInfo } from "../../shared/src/types.ts";
 import { AccountPage } from "./AccountPage.tsx";
 import { api } from "./api.ts";
+import type { HealthView } from "./api.ts";
 import { SignIn } from "./SignIn.tsx";
 import { WorklistPage } from "./WorklistPage.tsx";
 
@@ -28,6 +29,7 @@ export function App() {
   const [accountId, setAccountId] = useState(salonInUrl);
   // "" means today; the API decides what today is in London.
   const [asOf, setAsOf] = useState(() => recall("asOf"));
+  const [view, setView] = useState<HealthView>("live");
 
   const [visit, setVisit] = useState(0);
   const listScroll = useRef(0);
@@ -72,6 +74,7 @@ export function App() {
     remember("asOf", "");
     location.hash = "";
     setAsOf("");
+    setView("live");
     setSession(null);
   }
 
@@ -92,6 +95,8 @@ export function App() {
             token={session.token}
             asOf={asOf}
             visit={visit}
+            view={view}
+            onView={setView}
             onAsOf={(date) => {
               remember("asOf", date);
               setAsOf(date);
@@ -108,6 +113,7 @@ export function App() {
             token={session.token}
             accountId={accountId}
             asOf={asOf}
+            view={view}
             onBack={() => {
               location.hash = "";
             }}

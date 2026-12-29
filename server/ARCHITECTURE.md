@@ -24,7 +24,8 @@ The health calculation is kept separate from persistence:
 - `health/calc.ts` contains date and arithmetic helpers.
 - `health/rules.ts` contains the assessment thresholds.
 - `health/signals.ts` calculates the five health signals from plain input data.
-- `repositories/health.repository.ts` loads the data needed by the calculation.
+- `repositories/health.repository.ts` loads the data needed by the calculation and applies either the live request-time view or the explicit salon-local 06:00 morning cutoff.
+- `routes/query-parsers.ts` validates the additive `view=live|morning` query parameter. The shared response contract remains unchanged.
 
 ## Public types
 
@@ -42,5 +43,6 @@ same set of health data queries independently for every salon in the book.
 ## Chain behaviour
 
 The existing behaviour is preserved: an account is evaluated with its head office and its direct
-branches. Chain closures are treated as closed only when every chain member is closed for the same
-dates. This is the current assessment implementation, not a newly introduced business rule.
+branches. Chain closures are treated as closed only when every active chain member is closed for the same
+local calendar dates. This is an explicit assessment assumption documented in `NOTES.md`: if any
+member remains open, the chain remains operational.

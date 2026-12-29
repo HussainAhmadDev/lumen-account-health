@@ -3,6 +3,7 @@ import type { Health, ManagerInfo, Worklist } from "../../../shared/src/types.ts
 import { listAccounts } from "../repositories/account.repository.ts";
 import { getAccountsHealth } from "./health.service.ts";
 import { byPriority } from "../health/signals.ts";
+import type { HealthView } from "../health/calc.ts";
 
 type WorklistFilters = {
   status?: Health["status"];
@@ -29,10 +30,14 @@ export function getManagerWorklist(
   manager: ManagerInfo,
   asOf: string,
   filters: WorklistFilters,
+  view: HealthView = "live",
+  now: Date = new Date(),
 ): WorklistResult {
+  // A chain is represented once by its head office. Branch ownership follows
+  // the head-office assignment, as confirmed by the product owner.
   const accounts = listAccounts(db, manager, asOf)
-    .filter((account) => account.openedOn <= asOf);
-  const healthByAccount = getAccountsHealth(db, accounts, asOf);
+    .filter((account) => account.parentId === null && account.openedOn <= asOf);
+  const healthByAccount = getAccountsHealth(db, accounts, asOf, view, now);
 
   const ranked = accounts
     .map((account) => {
