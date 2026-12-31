@@ -277,9 +277,12 @@ export function computeHealth(
   if (previousSpend.pence > 0) {
     const rawChange = (currentSpend.pence - previousSpend.pence) / previousSpend.pence;
     revenueChange = round(rawChange, 2);
-    revenueLevel = rawChange <= RULES.revenue.riskAtOrBelow
+    // Compare integer pence, not rounded percentages, so exact 10% and 30%
+    // boundaries are stable and only declines strictly above them are flagged.
+    const declineTimes100 = (previousSpend.pence - currentSpend.pence) * 100;
+    revenueLevel = declineTimes100 > previousSpend.pence * RULES.revenue.riskAbovePercent
       ? "risk"
-      : rawChange <= RULES.revenue.watchAtOrBelow
+      : declineTimes100 > previousSpend.pence * RULES.revenue.watchAbovePercent
         ? "watch"
         : "ok";
   }

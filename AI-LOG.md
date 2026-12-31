@@ -76,12 +76,12 @@ Claude reported running the final checks on **Node.js 24.24.0** and on a fresh e
 
 The reported browser checks covered sign-in, worklist loading, search, filters, pagination, standalone and chain account pages, historical dates, return navigation, error/retry states, and layout checks at 320, 390, 768, 1024, and 1366 pixels.
 
-These are Claude's reported verification results. The developer also ran the app and directly exercised the manager, worklist, and account-health flows locally. The scripted browser-check harness is not included in the repository.
+These are Claude's reported verification results for the earlier implementation, before the post-answer threshold and chain-opening-date regression tests below were added. The developer also ran the app and directly exercised the manager, worklist, and account-health flows locally. The scripted browser-check harness is not included in the repository.
 
-## Assumptions and remaining limitations
+## Product-owner-confirmed rules
 
-- Tier calculation now uses the last complete calendar quarter before `asOf`, net of returns, with the thresholds confirmed by the owner.
-- Coverage percentages, cadence severity multipliers, dropped-product risk count, and revenue decline percentages remain provisional because neither the brief nor the owner's clarification specifies them.
+- Tier calculation uses the last complete calendar quarter before `asOf`, net of returns, with Gold at £12,000 and Silver at £6,000. For chains, the head office opening date controls previous-quarter eligibility.
+- The owner confirmed all health severity thresholds: coverage (80% Healthy, 60% to below 80% Watch, below 60% Risk); cadence (up to 1.5x Healthy, above 1.5x through 2.5x Watch, above 2.5x Risk); dropped products (zero Healthy, one or two Watch, three or more Risk); revenue decline (exactly 10% Healthy, above 10% through exactly 30% Watch, above 30% Risk).
 
 ## Takeaway
 
@@ -97,6 +97,22 @@ Claude accelerated implementation, test creation, UI iteration, and documentatio
 - Added tests for the local cutoff across Europe/London and America/New_York.
 - Added a root `build` script that delegates to the web production build.
 - Kept the paid-bonus ledger as a documented future capability because the provided exercise has no bonus-payment API or persistence model. Later corrections are represented as separate adjustments in the proposed design.
-- Thresholds not specified by the owner remain explicitly labelled assumptions in `server/src/health/rules.ts` and `NOTES.md`.
+- A post-answer audit found that the code and notes still contained the earlier provisional thresholds. The values and comparison boundaries were corrected to match the owner's answers, and focused regression tests were added. The same audit corrected chain tier eligibility to use the head office opening date rather than the earliest opening date of any branch.
 
-- Verification limitation in this environment: the available runtime is Node 22.16.0 while the repository requires Node 24+, and dependency installation timed out. The new cutoff helper was exercised directly, but the full test suite, typecheck and frontend build were not claimed as passing here. Re-run them under Node 24 after `npm ci`.
+- Verification note for the earlier final pass: that environment had Node 22.16.0 while the repository requires Node 24+, so the full test suite, typecheck and frontend build were not claimed as passing in that pass. The latest corrective verification is recorded separately below.
+
+
+## Post-answer business-rule correction
+
+A careful comparison of the latest source archive with the owner's answers found that several rules had been recorded in `NOTES.md` but the original implementation still used provisional values. The following corrections were made:
+
+- Coverage Watch now starts at 60%, with 80% remaining the Healthy boundary.
+- Cadence Risk now starts strictly above 2.5x; exactly 2.5x remains Watch.
+- Revenue boundaries are compared using integer pence cross-multiplication rather than floating-point percentage comparisons: exactly 10% remains Healthy, above 10% through exactly 30% is Watch, and above 30% is Risk.
+- Chain previous-tier eligibility now uses the head office opening date, even when a branch opened earlier.
+- Tests now cover each confirmed threshold boundary and the head-office opening-date rule.
+- `NOTES.md` and this log were corrected so they no longer describe owner-confirmed thresholds as assumptions.
+
+## Latest corrective verification
+
+A focused runtime verification passed for coverage, cadence, revenue, dropped-product, and chain head-office opening-date behaviour. Syntax checks passed for the modified TypeScript files, and `tsc -p shared/tsconfig.json` passed. The full project verification could not be completed here: only Node.js 22.16.0 is installed while this repository requires Node.js 24 or newer, and `npm ci` did not complete before the environment timeout. Running the full test command under the available Node version therefore failed before test execution because dependencies were incomplete. Do not treat the earlier 26-test report as verification of the corrected archive; rerun `npm ci`, `npm test`, `npm run typecheck`, and `npm run build` under Node.js 24+.

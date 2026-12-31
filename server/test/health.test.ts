@@ -11,6 +11,7 @@ import { isAtOrBeforeMorningCutoff, localDate, localTime, round } from "../src/h
 import { byPriority, computeHealth, currentProduct } from "../src/health/signals.ts";
 import type { Line, ProductInfo, SalonData } from "../src/health/signals.ts";
 import { loadSeed } from "../src/seed.ts";
+import { loadAccountHealthData, productMap } from "../src/repositories/health.repository.ts";
 
 const products = new Map<number, ProductInfo>([
   [1, { stocked: false, replacedBy: 2 }],
@@ -58,12 +59,52 @@ describe("rules", () => {
     assert.deepEqual(health.reasons, []);
   });
 
-  test("each threshold falls on the documented side", () => {
+  test("coverage uses the owner's 60% and 80% boundaries", () => {
+    const coverageProducts = new Map<number, ProductInfo>(
+      [10, 11, 12, 13, 14].map((id) => [id, { stocked: true, replacedBy: null }]),
+    );
+    const productIds = [10, 11, 12, 13, 14];
+    const levelAt = (coveredCount: number) => computeHealth(
+      salon({
+        treatments: [{ addedOn: "2025-01-01", removedOn: null, productIds }],
+        lines: productIds.slice(0, coveredCount).map((productId) =>
+          sale("2026-11-01", productId)),
+      }),
+      coverageProducts,
+      "2026-11-30",
+      ids,
+    ).signals.coverage.level;
+
+    assert.equal(levelAt(4), "ok"); // 80%
+    assert.equal(levelAt(3), "watch"); // exactly 60%
+    assert.equal(levelAt(2), "risk"); // below 60%
+  });
+
+  test("cadence uses the owner's 1.5x and 2.5x boundaries", () => {
+    const lines = ["2026-10-01", "2026-10-11", "2026-10-21"].map((date) => sale(date));
+    const levelAt = (asOf: string) =>
+      computeHealth(salon({ lines }), products, asOf, ids).signals.cadence.level;
+
+    assert.equal(levelAt("2026-11-05"), "ok"); // exactly 1.5x
+    assert.equal(levelAt("2026-11-06"), "watch"); // above 1.5x
+    assert.equal(levelAt("2026-11-15"), "watch"); // exactly 2.5x
+    assert.equal(levelAt("2026-11-16"), "risk"); // above 2.5x
+  });
+
+  test("revenue uses the exact 10% and 30% decline boundaries", () => {
     const at = (current: number, previous: number) =>
-      computeHealth(salon({ lines: [sale("2026-08-01", 2, 1, previous), sale("2026-11-01", 2, 1, current)] }), products, "2026-11-30", ids).signals;
-    assert.equal(at(90_000, 100_000).revenue.level, "watch");
-    assert.equal(at(91_000, 100_000).revenue.level, "ok");
-    assert.equal(at(75_000, 100_000).revenue.level, "risk");
+      computeHealth(salon({ lines: [
+        sale("2026-08-01", 2, 1, previous),
+        sale("2026-11-01", 2, 1, current),
+      ] }), products, "2026-11-30", ids).signals.revenue.level;
+
+    assert.equal(at(90_000, 100_000), "ok"); // exactly 10% decline
+    assert.equal(at(89_000, 100_000), "watch"); // above 10%
+    assert.equal(at(70_000, 100_000), "watch"); // exactly 30% decline
+    assert.equal(at(69_000, 100_000), "risk"); // above 30%
+  });
+
+  test("tier thresholds remain £6,000 for Silver and £12,000 for Gold", () => {
     const tierAt = (current: number, previous: number) => computeHealth(
       salon({ lines: [
         sale("2026-05-01", 2, 1, previous),
@@ -99,10 +140,25 @@ describe("rules", () => {
     assert.equal(health.signals.revenue.currentPence, 4_000);
   });
 
-  test("a single net purchase in the previous 90 days qualifies as dropped", () => {
-    const lines = [sale("2026-08-01", 2)];
-    const health = computeHealth(salon({ lines }), products, "2026-11-30", ids);
-    assert.deepEqual(health.signals.dropped.products, [2]);
+  test("dropped products use the owner's 1-2 Watch and 3+ Risk boundaries", () => {
+    const productMap = new Map<number, ProductInfo>(
+      [2, 4, 5].map((id) => [id, { stocked: true, replacedBy: null }]),
+    );
+    const healthFor = (productIds: number[]) => computeHealth(
+      salon({
+        treatments: [],
+        lines: productIds.map((productId) => sale("2026-08-01", productId)),
+      }),
+      productMap,
+      "2026-11-30",
+      ids,
+    ).signals.dropped;
+
+    assert.equal(healthFor([]).level, "ok");
+    assert.deepEqual(healthFor([2]).products, [2]);
+    assert.equal(healthFor([2]).level, "watch");
+    assert.equal(healthFor([2, 4]).level, "watch");
+    assert.equal(healthFor([2, 4, 5]).level, "risk");
   });
 
   test("dates follow the salon's clock and rounding goes away from zero", () => {
@@ -123,6 +179,42 @@ describe("rules", () => {
     assert.equal(isAtOrBeforeMorningCutoff("2026-11-30T11:01:00Z", "America/New_York", asOf), false);
     // Previous local days are included regardless of their time.
     assert.equal(isAtOrBeforeMorningCutoff("2026-11-29T23:59:00Z", "Europe/London", asOf), true);
+  });
+});
+
+
+describe("chain tier eligibility", () => {
+  let db: ReturnType<typeof openDb>;
+
+  before(() => {
+    db = openDb(":memory:");
+    loadSeed(db);
+    db.prepare("UPDATE salon SET opened_on = ? WHERE id = ?").run("2026-05-01", 6);
+    db.prepare("UPDATE salon SET opened_on = ? WHERE id = ?").run("2025-01-01", 18);
+  });
+
+  after(() => db.close());
+
+  test("uses the head-office opening date even when a branch opened earlier", () => {
+    const branch: Account = {
+      id: 18,
+      name: "Harlow & Finch Camden",
+      city: "London",
+      timezone: "Europe/London",
+      parentId: 6,
+      openedOn: "2025-01-01",
+    };
+    const loaded = loadAccountHealthData(db, [branch], "2026-11-30").get(branch.id);
+    assert.ok(loaded);
+    assert.equal(loaded.data.openedOn, "2026-05-01");
+
+    const health = computeHealth(
+      loaded.data,
+      productMap(db),
+      "2026-11-30",
+      { accountId: branch.id, chainId: 6 },
+    );
+    assert.equal(health.signals.tier.previous, health.signals.tier.current);
   });
 });
 

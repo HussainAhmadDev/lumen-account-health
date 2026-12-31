@@ -212,9 +212,10 @@ function buildChainData(
   closuresBySalon: Map<number, Range[]>,
 ): AccountHealthData {
   const memberIds = members.map(({ id }) => id);
-  const openedOn = members
-    .map(({ opened_on }) => opened_on)
-    .sort()[0] ?? account.openedOn;
+  const headOfficeId = chainHeadId(account);
+  // Chain tier eligibility is anchored to the head office, not the earliest branch opening.
+  const openedOn =
+    members.find(({ id }) => id === headOfficeId)?.opened_on ?? account.openedOn;
 
   return {
     data: {
